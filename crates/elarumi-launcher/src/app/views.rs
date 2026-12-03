@@ -247,6 +247,10 @@ pub(super) fn settings(ui: &mut egui::Ui, state: &LauncherState) {
         ui.heading("System");
         ui.label("Native Rust UI · Windows · Linux · macOS");
         ui.label(format!("Detected Java runtimes: {}", state.java_installations.len()));
+        ui.label(format!("Detected Bedrock data locations: {}", state.bedrock_locations.len()));
+        for location in &state.bedrock_locations {
+            ui.label(format!("{} · {} · {}", location.source, if location.official_store_install { "Microsoft Store" } else { "community data" }, location.path.display()));
+        }
     });
     ui.group(|ui| {
         ui.heading("Project");
