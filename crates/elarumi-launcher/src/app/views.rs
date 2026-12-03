@@ -56,12 +56,7 @@ pub(super) fn home(ui: &mut egui::Ui, state: &mut LauncherState) {
         ui.heading("Java Edition");
         ui.label("Version metadata and verified official client downloads.");
         if ui.add_enabled(!state.manifest_loading, egui::Button::new("Check official versions")).clicked() {
-            state.manifest_loading = true;
-            let tx = state.manifest_tx.clone();
-            std::thread::Builder::new().name("elarumi-version-index".into()).spawn(move || {
-                let result = elarumi_platform::fetch_java_version_manifest().map_err(|e| e.to_string());
-                let _ = tx.send(result);
-            }).ok();
+            state.request_manifest = true;
         }
         if state.manifest_loading { ui.label("Fetching Mojang version metadata…"); }
         if let Some((release, snapshot, count)) = &state.latest_versions {
@@ -69,16 +64,7 @@ pub(super) fn home(ui: &mut egui::Ui, state: &mut LauncherState) {
         }
         if let Some(version) = state.latest_release.clone() {
             if ui.add_enabled(!state.install_loading, egui::Button::new(format!("Download verified release {}", version.id))).clicked() {
-                state.install_loading = true;
-                state.install_result = None;
-                let tx = state.install_tx.clone();
-                std::thread::Builder::new().name("elarumi-java-install".into()).spawn(move || {
-                    let result = elarumi_storage::data_dir().map_err(|e| e.to_string()).and_then(|root| {
-                        elarumi_platform::download_official_client_version(&version, &root.join("downloads").join("java"))
-                            .map_err(|e| e.to_string())
-                    });
-                    let _ = tx.send(result);
-                }).ok();
+                state.request_install = true;
             }
         }
         if state.install_loading { ui.label("Downloading and verifying game files…"); }
@@ -121,8 +107,7 @@ pub(super) fn instances(ui: &mut egui::Ui, state: &mut LauncherState) {
     ui.heading("Java runtime detection");
     ui.label("Read-only scan of JAVA_HOME, PATH and common installation locations.");
     if ui.button("Refresh Java runtimes").clicked() {
-        state.java_installations = elarumi_platform::discover_java_installations();
-        state.status = format!("Detected {} Java runtime(s)", state.java_installations.len());
+        state.request_java_scan = true;
     }
     if state.java_installations.is_empty() {
         ui.label("No Java runtime detected. A supported runtime is required to play Java Edition.");
