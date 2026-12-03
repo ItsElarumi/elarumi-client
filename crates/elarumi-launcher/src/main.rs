@@ -192,6 +192,11 @@ impl LauncherApp {
                 ui.heading("Detected Java runtimes");
                 ui.label("Read-only scan of JAVA_HOME, PATH and common install locations.");
 
+                if ui.button("Refresh Java scan").clicked() {
+                    self.java_installations = discover_java_installations();
+                    self.status = format!("Java scan complete · {} runtime(s) found", self.java_installations.len());
+                }
+
                 if self.java_installations.is_empty() {
                     ui.label("No Java runtime was detected. Install a supported Java runtime to play Java Edition.");
                 } else {
