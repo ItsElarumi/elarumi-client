@@ -208,8 +208,20 @@ pub(super) fn servers(ui: &mut egui::Ui, state: &mut LauncherState) {
 
 pub(super) fn mods(ui: &mut egui::Ui, state: &mut LauncherState) {
     ui.heading("Mods, resource packs & add-ons");
-    ui.label("Search Modrinth for Java mods. Results are informational until you choose a compatible file to install.");
+    ui.label("Find Java mods on Modrinth, filter compatible releases and install verified JAR files into an Elarumi instance.");
     ui.add_space(10.0);
+    ui.horizontal(|ui| {
+        ui.label("Minecraft version");
+        ui.text_edit_singleline(&mut state.mod_game_version);
+        ui.label("Loader");
+        egui::ComboBox::from_id_salt("mod-loader")
+            .selected_text(&state.mod_loader)
+            .show_ui(ui, |ui| {
+                for loader in ["fabric", "quilt", "forge", "neoforge"] {
+                    ui.selectable_value(&mut state.mod_loader, loader.into(), loader);
+                }
+            });
+    });
     ui.horizontal(|ui| {
         ui.text_edit_singleline(&mut state.mod_search_query);
         if ui.add_enabled(!state.mod_search_loading && !state.mod_search_query.trim().is_empty(), egui::Button::new("Search Modrinth")).clicked() {
@@ -217,6 +229,7 @@ pub(super) fn mods(ui: &mut egui::Ui, state: &mut LauncherState) {
         }
     });
     if state.mod_search_loading { ui.label("Searching Modrinth…"); }
+    let mut requested_project = None;
     for project in &state.mod_search_results {
         ui.group(|ui| {
             ui.horizontal(|ui| {
@@ -228,17 +241,50 @@ pub(super) fn mods(ui: &mut egui::Ui, state: &mut LauncherState) {
             ui.label(&project.description);
             ui.label(format!("Author: {} · Slug: {}", project.author, project.slug));
             ui.hyperlink_to("View on Modrinth", format!("https://modrinth.com/mod/{}", project.slug));
+            if ui.add_enabled(!state.mod_versions_loading && !state.mod_game_version.trim().is_empty(), egui::Button::new("Show compatible releases")).clicked() {
+                requested_project = Some((project.project_id.clone(), project.title.clone()));
+            }
         });
     }
-    if !state.mod_search_loading && state.mod_search_results.is_empty() {
-        ui.label("Search for a mod to see compatible projects from Modrinth.");
+    if let Some((id, title)) = requested_project {
+        state.mod_version_project = Some((id.clone(), title));
+        state.request_mod_versions = Some(id);
     }
+
+    if let Some((_, title)) = &state.mod_version_project {
+        ui.add_space(12.0);
+        ui.heading(format!("Releases · {title}"));
+        if state.mod_versions_loading { ui.label("Checking game and loader compatibility…"); }
+        let mut install_request = None;
+        for version in &state.mod_versions {
+            ui.group(|ui| {
+                ui.horizontal(|ui| {
+                    ui.strong(&version.version_number);
+                    ui.label(egui::RichText::new(&version.name).small().weak());
+                });
+                ui.label(format!("Game versions: {} · Loaders: {}", version.game_versions.join(", "), version.loaders.join(", ")));
+                if ui.add_enabled(!state.mod_install_loading, egui::Button::new("Install verified JAR")).clicked() {
+                    install_request = Some(version.clone());
+                }
+            });
+        }
+        if let Some(version) = install_request { state.mod_install_request = Some(version); }
+        if state.mod_versions.is_empty() && !state.mod_versions_loading {
+            ui.label("No compatible releases found for this game version and loader.");
+        }
+    }
+
+    ui.add_space(16.0);
+    ui.heading(format!("Installed mods ({})", state.installed_mods.len()));
+    for installed in &state.installed_mods {
+        ui.label(format!("{} {} · SHA-256 {} · {}", installed.manifest.name, installed.manifest.version, installed.sha256, installed.path.display()));
+    }
+    if state.mod_install_loading { ui.label("Downloading, verifying and installing selected mod…"); }
     ui.add_space(18.0);
     ui.group(|ui| {
         ui.heading("Other integrations");
-        ui.label("CurseForge API client is available when you supply your own API key.");
-        ui.label("Fabric · Quilt · Forge · NeoForge compatibility and Bedrock add-on support are separate installation stages.");
-        ui.label("Downloads require verified provider hashes and an explicit installation action.");
+        ui.label("CurseForge search/download client is available when you supply your own API key.");
+        ui.label("Bedrock add-on archive installation and automatic mod-loader provisioning remain separate work.");
     });
 }
 
