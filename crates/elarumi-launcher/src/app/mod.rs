@@ -248,10 +248,7 @@ impl LauncherApp {
                 let sender = self.state.mod_install_tx.clone();
                 let game_version = self.state.mod_game_version.clone();
                 let loader = self.state.mod_loader.clone();
-                let instance_id = self.state.profiles.iter()
-                    .find(|profile| profile.edition == elarumi_core::Edition::Java)
-                    .map(|profile| profile.id.to_string())
-                    .unwrap_or_else(|| "default".into());
+                let instance_id = if self.state.selected_instance_id.is_empty() { "default".into() } else { self.state.selected_instance_id.clone() };
                 let _ = std::thread::Builder::new().name("elarumi-mod-install".into()).spawn(move || {
                     let result = elarumi_storage::data_dir()
                         .map_err(|error| error.to_string())
@@ -323,7 +320,8 @@ impl LauncherApp {
         let result = (|| -> anyhow::Result<elarumi_runtime::GameProcess> {
             let root = elarumi_storage::data_dir()?;
             let game_root = root.join("downloads").join("java");
-            let working_directory = root.join("instances").join("default");
+            let instance_id = if self.state.selected_instance_id.is_empty() { "default" } else { &self.state.selected_instance_id };
+            let working_directory = root.join("instances").join(instance_id);
             std::fs::create_dir_all(&working_directory)?;
             let auth_config = elarumi_auth::AuthConfig { microsoft_client_id: self.state.microsoft_client_id.clone(), poll_timeout: Duration::from_secs(30) };
             let token = elarumi_auth::refresh_minecraft_token(&auth_config, &account.credential)?;
@@ -391,6 +389,9 @@ impl LauncherApp {
     fn create_profile(&mut self) {
         match elarumi_core::InstanceProfile::new(self.state.new_name.clone(), self.state.edition) {
             Ok(profile) => {
+                if self.state.selected_instance_id.is_empty() && profile.edition == elarumi_core::Edition::Java {
+                    self.state.selected_instance_id = profile.id.to_string();
+                }
                 self.state.profiles.push(profile);
                 self.state.status = match elarumi_storage::save_profiles(&self.state.profiles) {
                     Ok(()) => "Profile created and saved locally".into(),
