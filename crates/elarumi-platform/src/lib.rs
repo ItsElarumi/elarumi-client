@@ -310,6 +310,12 @@ fn download_verified_artifact(
         PlatformError::InvalidMetadata("Destination must have a parent directory".into())
     })?;
     std::fs::create_dir_all(parent)?;
+    if destination.exists() {
+        if file_matches(destination, artifact)? {
+            return hash_existing_download(destination, artifact);
+        }
+        std::fs::remove_file(destination)?;
+    }
     let mut partial_name = destination.as_os_str().to_os_string();
     partial_name.push(".part");
     let partial = PathBuf::from(partial_name);
@@ -723,6 +729,35 @@ fn safe_relative_path(value: &str) -> Result<PathBuf, PlatformError> {
         return Err(PlatformError::InvalidMetadata("Unsafe library artifact path".into()));
     }
     Ok(path.to_path_buf())
+}
+
+fn hash_existing_download(
+    path: &Path,
+    artifact: &DownloadArtifact,
+) -> Result<VerifiedDownload, PlatformError> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let mut sha1 = sha1::Sha1::new();
+    let mut sha256 = sha2::Sha256::new();
+    let mut size = 0_u64;
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let count = file.read(&mut buffer)?;
+        if count == 0 { break; }
+        size = size.saturating_add(count as u64);
+        sha1.update(&buffer[..count]);
+        sha256.update(&buffer[..count]);
+    }
+    let sha1 = format!("{:x}", sha1.finalize());
+    if size != artifact.size || !sha1.eq_ignore_ascii_case(&artifact.sha1) {
+        return Err(PlatformError::Integrity("Existing artifact failed verification".into()));
+    }
+    Ok(VerifiedDownload {
+        path: path.to_path_buf(),
+        size,
+        sha1,
+        sha256: format!("{:x}", sha256.finalize()),
+    })
 }
 
 fn file_matches(path: &Path, artifact: &DownloadArtifact) -> Result<bool, PlatformError> {
