@@ -116,7 +116,7 @@ impl LauncherState {
             request_manifest: false, request_install: false, request_launch: false, request_java_scan: false,
             mod_search_query: String::new(), mod_search_tx, mod_search_rx,
             mod_search_loading: false, mod_search_results: Vec::new(), request_mod_search: false,
-            mod_game_version: "1.21.11".into(), mod_loader: "fabric".into(), mod_version_project: None,
+            mod_game_version: String::new(), mod_loader: "fabric".into(), mod_version_project: None,
             mod_versions_tx, mod_versions_rx, mod_versions: Vec::new(), mod_versions_loading: false, request_mod_versions: None,
             mod_install_tx, mod_install_rx, mod_install_request: None, mod_install_loading: false, installed_mods: Vec::new(),
             microsoft_client_id: std::env::var("ELARUMI_MICROSOFT_CLIENT_ID").unwrap_or_default(),
