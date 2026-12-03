@@ -20,14 +20,15 @@ The launcher UI and application logic are Rust. Java Edition mod loaders and Bed
 - Native Rust desktop UI with Overview, Instances, Servers, Mods and Settings.
 - Create and persist local launcher profiles.
 - Detect installed Java runtimes through `JAVA_HOME`, `PATH` and common OS install locations; show discovered versions and executable paths in Instances.
-- Fetch the official Mojang Java Edition version manifest on demand, showing latest release/snapshot and available version count without downloading game files.
+- Fetch the official Mojang Java Edition version manifest on demand, showing latest release/snapshot and available version count.
+- Install the official Java client JAR into the app data directory after validating Mojang's version-metadata SHA-1, artifact SHA-1 and byte size; calculate and display a local SHA-256 digest.
 - Local application data directory per operating system.
 - Dark Elarumi-purple visual identity.
 - Privacy-first defaults: no telemetry, no account connection, no background calls.
 - Rust modules and workspace boundaries for later features.
 - GitHub Actions formatting, lint and test workflow.
 
-This is a development foundation, not yet a playable Minecraft launcher. Java discovery is read-only and does not install, download or modify runtimes. Mojang version metadata is fetched only after the user presses the check button; it does not silently contact the network or download game assets. It does not download game binaries, authenticate Microsoft accounts, launch games, connect to servers, or install third-party mods yet.
+This is a development foundation, not yet a playable Minecraft launcher. Java discovery is read-only and does not install, download or modify runtimes. Mojang version metadata is fetched only after the user presses the check button. The client JAR download is user-initiated and stored under the Elarumi Client app data directory. Libraries, assets, Microsoft sign-in and launching are not implemented yet. It does not download game binaries, authenticate Microsoft accounts, launch games, connect to servers, or install third-party mods yet.
 
 ## Requirements
 
