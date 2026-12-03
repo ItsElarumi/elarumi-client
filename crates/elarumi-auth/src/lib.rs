@@ -183,8 +183,7 @@ pub fn complete_device_code(
             .and_then(|v| v.get("xid")).and_then(Value::as_str).map(str::to_owned),
     };
 
-    // Keep only the Minecraft Services access token in the OS vault. The
-    // Microsoft refresh token is intentionally not persisted by this first pass.
+    // Store the short-lived game token and rotating Microsoft refresh token in the OS vault.
     let vault_id = format!("minecraft-java:{}", identity.uuid);
     let entry = keyring::Entry::new("dev.elarumi.client", &vault_id)
         .map_err(|e| AuthError::Vault(e.to_string()))?;
@@ -198,6 +197,51 @@ pub fn complete_device_code(
         identity,
         credential: CredentialHandle::from_vault_id(vault_id)?,
     })
+}
+
+
+/// Refreshes Microsoft/Xbox/Minecraft credentials before launch. Refresh tokens
+/// rotate, so the newest value is written back to the OS credential vault.
+pub fn refresh_minecraft_token(config: &AuthConfig, handle: &CredentialHandle) -> Result<String, AuthError> {
+    if config.microsoft_client_id.trim().is_empty() { return Err(AuthError::NotConfigured); }
+    let uuid = handle.vault_id().strip_prefix("minecraft-java:")
+        .ok_or_else(|| AuthError::InvalidResponse("unexpected credential handle".into()))?;
+    let refresh_entry = keyring::Entry::new("dev.elarumi.client", &format!("microsoft-refresh:{uuid}"))
+        .map_err(|e| AuthError::Vault(e.to_string()))?;
+    let refresh_token = refresh_entry.get_password().map_err(|e| AuthError::Vault(e.to_string()))?;
+    let client = Client::builder().timeout(Duration::from_secs(25)).build()?;
+    let response: TokenResponse = client.post(format!("{MS_BASE}/token"))
+        .form(&[
+            ("grant_type", "refresh_token"),
+            ("client_id", config.microsoft_client_id.as_str()),
+            ("refresh_token", refresh_token.as_str()),
+            ("scope", "XboxLive.signin offline_access"),
+        ]).send()?.error_for_status()?.json()?;
+    let microsoft_token = response.access_token
+        .ok_or_else(|| AuthError::InvalidResponse("refresh response did not contain an access token".into()))?;
+    if let Some(rotated) = response.refresh_token { refresh_entry.set_password(&rotated).map_err(|e| AuthError::Vault(e.to_string()))?; }
+
+    let xbl: Value = client.post(XBOX_USER_AUTH)
+        .json(&json!({
+            "Properties": {"AuthMethod":"RPS","SiteName":"user.auth.xboxlive.com","RpsTicket":format!("d={microsoft_token}")},
+            "RelyingParty":"http://auth.xboxlive.com","TokenType":"JWT"
+        })).send()?.error_for_status()?.json()?;
+    let xbl_token = string_at(&xbl, &["Token"])?;
+    let user_hash = string_at(&xbl, &["DisplayClaims","xui", "0", "uhs"])?;
+    let xsts: Value = client.post(XBOX_XSTS)
+        .json(&json!({
+            "Properties":{"SandboxId":"RETAIL","UserTokens":[xbl_token]},
+            "RelyingParty":"rp://api.minecraftservices.com/","TokenType":"JWT"
+        })).send()?.error_for_status()?.json()?;
+    let xsts_token = string_at(&xsts, &["Token"])?;
+    let mc_login: Value = client.post(MC_LOGIN)
+        .json(&json!({"identityToken":format!("XBL3.0 x={user_hash};{xsts_token}")}))
+        .send()?.error_for_status()?.json()?;
+    let mc_token = string_at(&mc_login, &["access_token"])?;
+    let entry = keyring::Entry::new("dev.elarumi.client", handle.vault_id())
+        .map_err(|e| AuthError::Vault(e.to_string()))?;
+    entry.set_password(&mc_token).map_err(|e| AuthError::Vault(e.to_string()))?;
+    Ok(mc_token)
 }
 
 pub fn load_minecraft_token(handle: &CredentialHandle) -> Result<String, AuthError> {
