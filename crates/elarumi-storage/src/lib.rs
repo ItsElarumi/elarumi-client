@@ -74,6 +74,7 @@ pub struct StoredAccount {
     pub subject: String,
     pub display_name: String,
     pub uuid: String,
+    pub xuid: Option<String>,
     pub credential_id: String,
 }
 fn account_path() -> Result<PathBuf> { Ok(data_dir()?.join("account.json")) }
