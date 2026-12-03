@@ -1,6 +1,6 @@
 //! Edition-specific capabilities, local runtime discovery and official game metadata.
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     env,
     path::{Path, PathBuf},
     process::Command,
@@ -110,6 +110,12 @@ pub struct VersionDetails {
     #[serde(rename = "javaVersion")]
     pub java_version: Option<JavaRequirement>,
     pub downloads: VersionDownloads,
+    #[serde(default, rename = "assetIndex")]
+    pub asset_index: Option<AssetIndexReference>,
+    #[serde(default)]
+    pub assets: Option<String>,
+    #[serde(default)]
+    pub libraries: Vec<LibraryEntry>,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -129,6 +135,60 @@ pub struct DownloadArtifact {
     pub sha1: String,
     pub size: u64,
     pub url: String,
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct AssetIndexReference {
+    pub id: String,
+    pub sha1: String,
+    pub size: u64,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct LibraryEntry {
+    #[serde(default)]
+    pub downloads: Option<LibraryDownloads>,
+    #[serde(default)]
+    pub rules: Option<Vec<LibraryRule>>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct LibraryDownloads {
+    #[serde(default)]
+    pub artifact: Option<DownloadArtifact>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct LibraryRule {
+    pub action: String,
+    #[serde(default)]
+    pub os: Option<LibraryRuleOs>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct LibraryRuleOs {
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct AssetIndex {
+    pub objects: HashMap<String, AssetObject>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct AssetObject {
+    pub hash: String,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DependencyInstallSummary {
+    pub libraries_downloaded: usize,
+    pub assets_downloaded: usize,
+    pub bytes_downloaded: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -250,6 +310,7 @@ pub fn download_verified_client(
 pub struct VersionInstallResult {
     pub details: VersionDetails,
     pub download: VerifiedDownload,
+    pub dependencies: DependencyInstallSummary,
 }
 
 /// Fetch the selected release metadata and store its verified client JAR beneath
@@ -274,7 +335,8 @@ pub fn download_official_client_version(
     let version_dir = install_root.join(&version.id);
     let destination = version_dir.join(format!("{}.jar", version.id));
     let download = download_verified_client(&details.downloads.client, &destination)?;
-    Ok(VersionInstallResult { details, download })
+    let dependencies = install_version_dependencies(&details, install_root)?;
+    Ok(VersionInstallResult { details, download, dependencies })
 }
 
 fn metadata_http_client() -> Result<reqwest::blocking::Client, PlatformError> {
