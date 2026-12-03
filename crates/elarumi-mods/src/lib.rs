@@ -78,8 +78,14 @@ impl ModrinthClient {
     pub fn versions(&self, project_id: &str, game_version: Option<&str>, loader: Option<&str>) -> Result<Vec<ModrinthVersion>, ContentError> {
         if project_id.is_empty() || !project_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') { return Err(ContentError::InvalidId); }
         let mut request = self.http.get(format!("https://api.modrinth.com/v2/project/{project_id}/version"));
-        if let Some(version) = game_version { request = request.query(&[("game_versions", format!("[\"{version}\"]"))]); }
-        if let Some(loader) = loader { request = request.query(&[("loaders", format!("[\"{loader}\"]"))]); }
+        if let Some(version) = game_version {
+            let encoded = serde_json::to_string(&[version]).map_err(|e| ContentError::InvalidResponse(e.to_string()))?;
+            request = request.query(&[("game_versions", encoded)]);
+        }
+        if let Some(loader) = loader {
+            let encoded = serde_json::to_string(&[loader]).map_err(|e| ContentError::InvalidResponse(e.to_string()))?;
+            request = request.query(&[("loaders", encoded)]);
+        }
         Ok(request.send()?.error_for_status()?.json()?)
     }
     /// Downloads one provider-listed file and verifies size and SHA-1 before storing.
