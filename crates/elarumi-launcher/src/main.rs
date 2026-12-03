@@ -1,6 +1,9 @@
 use eframe::egui;
+use std::sync::mpsc::{self, Receiver, Sender};
 use elarumi_core::{Edition, InstanceProfile};
-use elarumi_platform::{discover_java_installations, JavaInstallation};
+use elarumi_platform::{
+    discover_java_installations, fetch_java_version_manifest, JavaInstallation, VersionManifest,
+};
 use tracing_subscriber::EnvFilter;
 
 fn main() -> eframe::Result<()> {
@@ -50,6 +53,10 @@ struct LauncherApp {
     page: Page,
     profiles: Vec<InstanceProfile>,
     java_installations: Vec<JavaInstallation>,
+    manifest_tx: Sender<Result<VersionManifest, String>>,
+    manifest_rx: Receiver<Result<VersionManifest, String>>,
+    manifest_loading: bool,
+    latest_versions: Option<(String, String, usize)>,
     new_name: String,
     edition: Edition,
     show_create: bool,
@@ -64,11 +71,16 @@ impl LauncherApp {
 
         let profiles = elarumi_storage::load_profiles().unwrap_or_default();
         let java_installations = discover_java_installations();
+        let (manifest_tx, manifest_rx) = mpsc::channel();
 
         Self {
             page: Page::Overview,
             profiles,
             java_installations,
+            manifest_tx,
+            manifest_rx,
+            manifest_loading: false,
+            latest_versions: None,
             new_name: String::new(),
             edition: Edition::Java,
             show_create: false,
@@ -189,6 +201,31 @@ impl LauncherApp {
                 }
 
                 ui.add_space(20.0);
+                ui.add_space(20.0);
+                ui.heading("Official Minecraft Java versions");
+                ui.label("Fetches version metadata from Mojang; it does not download game files.");
+
+                let check_versions = ui
+                    .add_enabled(!self.manifest_loading, egui::Button::new("Check latest versions"))
+                    .clicked();
+                if check_versions {
+                    self.manifest_loading = true;
+                    let sender = self.manifest_tx.clone();
+                    std::thread::spawn(move || {
+                        let result = fetch_java_version_manifest().map_err(|error| error.to_string());
+                        let _ = sender.send(result);
+                    });
+                }
+
+                if self.manifest_loading {
+                    ui.label("Contacting Mojang metadata service…");
+                }
+                if let Some((release, snapshot, count)) = &self.latest_versions {
+                    ui.label(format!("Latest release: {release}"));
+                    ui.label(format!("Latest snapshot: {snapshot}"));
+                    ui.label(format!("{count} versions listed in the manifest."));
+                }
+
                 ui.heading("Detected Java runtimes");
                 ui.label("Read-only scan of JAVA_HOME, PATH and common install locations.");
 
@@ -235,6 +272,23 @@ impl LauncherApp {
 
 impl eframe::App for LauncherApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if let Ok(result) = self.manifest_rx.try_recv() {
+            self.manifest_loading = false;
+            match result {
+                Ok(manifest) => {
+                    self.latest_versions = Some((
+                        manifest.latest.release,
+                        manifest.latest.snapshot,
+                        manifest.versions.len(),
+                    ));
+                    self.status = "Official Minecraft version metadata refreshed".into();
+                }
+                Err(error) => {
+                    self.status = format!("Version metadata request failed: {error}");
+                }
+            }
+        }
+
         self.sidebar(ctx);
 
         egui::TopBottomPanel::top("topbar").show(ctx, |ui| {
