@@ -112,6 +112,24 @@ impl LauncherApp {
             }
         }
 
+        if let Ok(result) = self.state.mod_versions_rx.try_recv() {
+            self.state.mod_versions_loading = false;
+            match result {
+                Ok(versions) => { self.state.mod_versions = versions; self.state.status = "Compatible mod versions loaded".into(); }
+                Err(error) => self.state.status = format!("Could not load mod versions: {error}"),
+            }
+        }
+        if let Ok(result) = self.state.mod_install_rx.try_recv() {
+            self.state.mod_install_loading = false;
+            match result {
+                Ok(installed) => {
+                    self.state.status = format!("Installed {} · SHA-256 {}", installed.manifest.name, installed.sha256);
+                    self.state.installed_mods.push(installed);
+                }
+                Err(error) => self.state.status = format!("Mod installation failed: {error}"),
+            }
+        }
+
         if let Ok(result) = self.state.mod_search_rx.try_recv() {
             self.state.mod_search_loading = false;
             match result {
@@ -120,7 +138,7 @@ impl LauncherApp {
             }
         }
 
-        if self.state.manifest_loading || self.state.install_loading || self.state.mod_search_loading || self.state.auth_loading {
+        if self.state.manifest_loading || self.state.install_loading || self.state.mod_search_loading || self.state.mod_versions_loading || self.state.mod_install_loading || self.state.auth_loading {
             ctx.request_repaint_after(Duration::from_millis(180));
         }
     }
@@ -206,6 +224,45 @@ impl LauncherApp {
                             let _ = sender.send(result);
                         });
                 }
+            }
+        }
+
+        if let Some(project_id) = self.state.request_mod_versions.take() {
+            if !self.state.mod_versions_loading {
+                self.state.mod_versions_loading = true;
+                self.state.mod_versions.clear();
+                let sender = self.state.mod_versions_tx.clone();
+                let game_version = self.state.mod_game_version.clone();
+                let loader = self.state.mod_loader.clone();
+                let _ = std::thread::Builder::new().name("elarumi-modrinth-versions".into()).spawn(move || {
+                    let result = elarumi_mods::ModrinthClient::new("ElarumiClient/0.1.0 (https://github.com/ItsElarumi/elarumi-client)")
+                        .and_then(|client| client.versions(&project_id, Some(&game_version), Some(&loader)))
+                        .map_err(|error| error.to_string());
+                    let _ = sender.send(result);
+                });
+            }
+        }
+        if let Some(version) = self.state.mod_install_request.take() {
+            if !self.state.mod_install_loading {
+                self.state.mod_install_loading = true;
+                let sender = self.state.mod_install_tx.clone();
+                let game_version = self.state.mod_game_version.clone();
+                let loader = self.state.mod_loader.clone();
+                let instance_id = self.state.profiles.iter()
+                    .find(|profile| profile.edition == elarumi_core::Edition::Java)
+                    .map(|profile| profile.id.to_string())
+                    .unwrap_or_else(|| "default".into());
+                let _ = std::thread::Builder::new().name("elarumi-mod-install".into()).spawn(move || {
+                    let result = elarumi_storage::data_dir()
+                        .map_err(|error| error.to_string())
+                        .and_then(|root| {
+                            let mods_dir = root.join("instances").join(instance_id).join("mods");
+                            elarumi_mods::ModrinthClient::new("ElarumiClient/0.1.0 (https://github.com/ItsElarumi/elarumi-client)")
+                                .and_then(|client| client.install_java_mod(&version, &game_version, &loader, &mods_dir))
+                                .map_err(|error| error.to_string())
+                        });
+                    let _ = sender.send(result);
+                });
             }
         }
 
