@@ -32,7 +32,7 @@ pub struct AuthConfig {
     pub poll_timeout: Duration,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct DeviceCode {
     pub device_code: String,
     pub user_code: String,
@@ -60,7 +60,6 @@ pub enum AuthError {
     Vault(String),
 }
 
-#[derive(Debug, Clone)]
 #[derive(Debug, Clone)]
 pub struct CredentialHandle { opaque_id: String }
 impl CredentialHandle {
