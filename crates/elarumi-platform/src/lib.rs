@@ -245,6 +245,38 @@ pub fn download_verified_client(
     result
 }
 
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionInstallResult {
+    pub details: VersionDetails,
+    pub download: VerifiedDownload,
+}
+
+/// Fetch the selected release metadata and store its verified client JAR beneath
+/// the supplied Elarumi-managed root directory.
+pub fn download_official_client_version(
+    version: &GameVersion,
+    install_root: &Path,
+) -> Result<VersionInstallResult, PlatformError> {
+    if version.id.is_empty()
+        || version.id == "."
+        || version.id == ".."
+        || !version
+            .id
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || ".-_".contains(character))
+    {
+        return Err(PlatformError::InvalidMetadata(
+            "Version ID contains unsafe path characters".into(),
+        ));
+    }
+    let details = fetch_java_version_details(version)?;
+    let version_dir = install_root.join(&version.id);
+    let destination = version_dir.join(format!("{}.jar", version.id));
+    let download = download_verified_client(&details.downloads.client, &destination)?;
+    Ok(VersionInstallResult { details, download })
+}
+
 fn metadata_http_client() -> Result<reqwest::blocking::Client, PlatformError> {
     Ok(reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(120))
