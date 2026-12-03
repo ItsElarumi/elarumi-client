@@ -200,3 +200,49 @@ fn read_bounded(response: reqwest::blocking::Response, expected_size: u64) -> Re
     }
     Ok(bytes)
 }
+
+
+#[derive(Debug, Clone)]
+pub struct InstalledContent {
+    pub path: PathBuf,
+    pub sha256: String,
+    pub manifest: ContentManifest,
+}
+
+impl ModrinthClient {
+    /// Installs a single compatible JAR into an instance's mods directory.
+    /// The caller must explicitly invoke this after presenting the selected version.
+    pub fn install_java_mod(
+        &self,
+        version: &ModrinthVersion,
+        expected_game_version: &str,
+        expected_loader: &str,
+        mods_directory: &Path,
+    ) -> Result<InstalledContent, ContentError> {
+        if !version.game_versions.iter().any(|v| v == expected_game_version) ||
+            !version.loaders.iter().any(|loader| loader.eq_ignore_ascii_case(expected_loader)) {
+            return Err(ContentError::InvalidResponse("mod version is not compatible with the selected Minecraft version and loader".into()));
+        }
+        let file = version.files.iter().find(|file| file.primary)
+            .or_else(|| version.files.first())
+            .ok_or_else(|| ContentError::InvalidResponse("provider version contains no downloadable files".into()))?;
+        let filename = Path::new(&file.filename);
+        if filename.components().count() != 1 || filename.file_name().and_then(|n| n.to_str()) != Some(file.filename.as_str()) ||
+            filename.extension().and_then(|e| e.to_str()) != Some("jar") {
+            return Err(ContentError::UnsafePath);
+        }
+        let destination = safe_content_destination(mods_directory, filename)?;
+        let sha256 = self.download_verified(file, &destination)?;
+        let manifest = ContentManifest {
+            id: version.project_id.clone(),
+            name: version.name.clone(),
+            version: version.version_number.clone(),
+            kind: ContentKind::JavaMod,
+            game_versions: version.game_versions.clone(),
+            loader: Some(expected_loader.to_owned()),
+            sha256: sha256.clone(),
+        };
+        manifest.validate()?;
+        Ok(InstalledContent { path: destination, sha256, manifest })
+    }
+}
