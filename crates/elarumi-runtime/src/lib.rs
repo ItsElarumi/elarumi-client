@@ -92,8 +92,9 @@ where
                 match stream.read(&mut buffer) {
                     Ok(0) => break,
                     Ok(length) => {
-                        let chunk = String::from_utf8_lossy(&buffer[..length]);
-                        tracing::trace!(pid, channel, output = %chunk, "Game output");
+                        // Never echo arbitrary game output into launcher logs: some
+                        // third-party launch arguments or mods may contain secrets.
+                        tracing::trace!(pid, channel, bytes = length, "Captured game output");
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
                     Err(error) => {
