@@ -168,6 +168,7 @@ pub(super) fn servers(ui: &mut egui::Ui, state: &mut LauncherState) {
     ui.add_space(12.0);
     ui.heading(format!("Saved servers ({})", state.servers.len()));
     let mut remove_id = None;
+    let mut ping_server = None;
     for server in &state.servers {
         ui.group(|ui| {
             ui.horizontal(|ui| {
@@ -178,9 +179,14 @@ pub(super) fn servers(ui: &mut egui::Ui, state: &mut LauncherState) {
                 });
             });
             ui.label(format!("{}:{}", server.address, server.port));
+            if server.edition == elarumi_core::Edition::Java && ui.small_button("Check status").clicked() {
+                ping_server = Some((server.id.to_string(), server.address.clone(), server.port));
+            }
+            if let Some(status) = state.server_status_text.get(&server.id.to_string()) { ui.label(status); }
             if let Some(notes) = &server.notes { ui.label(notes); }
         });
     }
+    if let Some(request) = ping_server { state.server_ping_requests.push(request); }
     if let Some(id) = remove_id {
         state.servers.retain(|server| server.id != id);
         state.status = match elarumi_storage::save_servers(&state.servers) {
