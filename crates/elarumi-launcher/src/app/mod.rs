@@ -59,6 +59,28 @@ impl LauncherApp {
             }
         }
 
+        if let Ok(result) = self.state.java_scan_rx.try_recv() {
+            self.state.java_scan_loading = false;
+            match result {
+                Ok(runtimes) => {
+                    self.state.status = format!("Detected {} Java runtime(s)", runtimes.len());
+                    self.state.java_installations = runtimes;
+                }
+                Err(error) => self.state.status = format!("Java runtime scan failed: {error}"),
+            }
+        }
+
+        if let Ok(result) = self.state.launch_rx.try_recv() {
+            self.state.launch_loading = false;
+            match result {
+                Ok(process) => {
+                    self.state.status = format!("Minecraft launched · PID {}", process.id());
+                    self.game_process = Some(process);
+                }
+                Err(error) => self.state.status = format!("Could not launch Minecraft: {error}"),
+            }
+        }
+
         if let Ok(result) = self.state.install_rx.try_recv() {
             self.state.install_loading = false;
             match result {
@@ -139,12 +161,66 @@ impl LauncherApp {
             }
         }
 
-        if self.state.manifest_loading || self.state.install_loading || self.state.mod_search_loading || self.state.mod_versions_loading || self.state.mod_install_loading || self.state.auth_loading || self.state.server_pings_inflight > 0 {
+        if self.state.manifest_loading || self.state.install_loading || self.state.mod_search_loading || self.state.mod_versions_loading || self.state.mod_install_loading || self.state.auth_loading || self.state.java_scan_loading || self.state.launch_loading || self.state.server_pings_inflight > 0 {
             ctx.request_repaint_after(Duration::from_millis(180));
         }
     }
 
     fn dispatch_commands(&mut self) {
+        if self.state.request_java_scan {
+            self.state.request_java_scan = false;
+            if !self.state.java_scan_loading {
+                self.state.java_scan_loading = true;
+                let sender = self.state.java_scan_tx.clone();
+                let _ = std::thread::Builder::new().name("elarumi-java-discovery".into()).spawn(move || {
+                    let result = Ok(elarumi_platform::discover_java_installations());
+                    let _ = sender.send(result);
+                });
+            }
+        }
+
+        if self.state.request_launch {
+            self.state.request_launch = false;
+            if !self.state.launch_loading {
+                if let Some(installed) = self.state.install_result.clone() {
+                    let account = self.state.auth_account.as_ref()
+                        .map(|a| (a.identity.clone(), a.credential.clone()));
+                    let required = installed.details.java_version.as_ref().map(|v| v.major_version);
+                    let java = self.state.java_installations.iter().find(|runtime| {
+                        match required {
+                            Some(major) => runtime.version.as_deref()
+                                .and_then(elarumi_platform::parse_java_major_version) == Some(major),
+                            None => runtime.version.is_some(),
+                        }
+                    }).cloned();
+                    if let (Some((identity, credential)), Some(java)) = (account, java) {
+                        let already_running = self.game_process.as_mut()
+                            .is_some_and(|process| process.try_wait().ok().flatten().is_none());
+                        if already_running {
+                            self.state.status = "Minecraft is already running".into();
+                        } else {
+                            self.state.launch_loading = true;
+                            let sender = self.state.launch_tx.clone();
+                            let client_id = self.state.microsoft_client_id.clone();
+                            let instance_id = if self.state.selected_instance_id.is_empty() {
+                                "default".into()
+                            } else {
+                                self.state.selected_instance_id.clone()
+                            };
+                            let _ = std::thread::Builder::new().name("elarumi-java-launch".into()).spawn(move || {
+                                let result = launch_java_process(installed, java, identity, credential, client_id, instance_id)
+                                    .map_err(|error| error.to_string());
+                                let _ = sender.send(result);
+                            });
+                        }
+                    } else {
+                        self.state.status = "Sign in with Microsoft and install a compatible Java runtime before launching".into();
+                    }
+                } else {
+                    self.state.status = "Install a verified Java version before launching".into();
+                }
+            }
+        }
         if self.state.request_auth_logout {
             self.state.request_auth_logout = false;
             if let Some(account) = self.state.auth_account.take() {
@@ -284,111 +360,6 @@ impl LauncherApp {
             }
         }
 
-        if self.state.request_java_scan {
-            self.state.request_java_scan = false;
-            self.state.java_installations = elarumi_platform::discover_java_installations();
-            self.state.status = format!(
-                "Detected {} Java runtime(s)",
-                self.state.java_installations.len()
-            );
-        }
-    }
-
-    fn launch_java(&mut self) {
-        let Some(installed) = self.state.install_result.clone() else {
-            self.state.status = "Install a verified Java version before launching".into();
-            return;
-        };
-        let Some(account) = self.state.auth_account.as_ref() else {
-            self.state.status = "Sign in with Microsoft before launching".into();
-            return;
-        };
-        if let Some(process) = &mut self.game_process {
-            if process.try_wait().ok().flatten().is_none() {
-                self.state.status = "Minecraft is already running".into();
-                return;
-            }
-        }
-        let required = installed.details.java_version.as_ref().map(|v| v.major_version);
-        let java = self.state.java_installations.iter().find(|runtime| {
-            match required {
-                Some(major) => runtime.version.as_deref()
-                    .and_then(elarumi_platform::parse_java_major_version) == Some(major),
-                None => runtime.version.is_some(),
-            }
-        }).cloned();
-        let Some(java) = java else {
-            self.state.status = format!("A compatible Java {} runtime is required", required.map_or_else(|| "runtime".into(), |v| v.to_string()));
-            return;
-        };
-
-        let result = (|| -> anyhow::Result<elarumi_runtime::GameProcess> {
-            let root = elarumi_storage::data_dir()?;
-            let game_root = root.join("downloads").join("java");
-            let instance_id = if self.state.selected_instance_id.is_empty() { "default" } else { &self.state.selected_instance_id };
-            let working_directory = root.join("instances").join(instance_id);
-            std::fs::create_dir_all(&working_directory)?;
-            let auth_config = elarumi_auth::AuthConfig { microsoft_client_id: self.state.microsoft_client_id.clone(), poll_timeout: Duration::from_secs(30) };
-            let token = elarumi_auth::refresh_minecraft_token(&auth_config, &account.credential)?;
-            let mut variables = elarumi_platform::LaunchVariables::default();
-            let values = [
-                ("auth_player_name", account.identity.display_name.clone()),
-                ("auth_uuid", account.identity.uuid.clone()),
-                ("auth_access_token", token.clone()),
-                ("auth_session", format!("token:{token}:{}", account.identity.uuid)),
-                ("user_type", "msa".into()),
-                ("user_properties", "{}".into()),
-                ("clientid", self.state.microsoft_client_id.clone()),
-                ("auth_xuid", account.identity.xuid.clone().unwrap_or_default()),
-                ("version_name", installed.details.id.clone()),
-                ("version_type", installed.details.kind.clone()),
-                ("game_directory", working_directory.to_string_lossy().into_owned()),
-                ("assets_root", game_root.join("assets").to_string_lossy().into_owned()),
-                ("assets_index_name", installed.details.assets.clone().unwrap_or_else(|| "legacy".into())),
-                ("natives_directory", game_root.join("natives").join(&installed.details.id).to_string_lossy().into_owned()),
-                ("library_directory", game_root.join("libraries").to_string_lossy().into_owned()),
-                ("launcher_name", "Elarumi Client".into()),
-                ("launcher_version", "0.1.0".into()),
-                ("classpath_separator", if cfg!(windows) { ";".into() } else { ":".into() }),
-                ("resolution_width", "1280".into()),
-                ("resolution_height", "720".into()),
-                ("demo", "false".into()),
-                ("quickPlayPath", String::new()),
-                ("quickPlaySingleplayer", String::new()),
-                ("quickPlayMultiplayer", String::new()),
-                ("quickPlayRealms", String::new()),
-            ];
-            for (key, value) in values { variables.values.insert(key.into(), value); }
-            for feature in ["has_custom_resolution", "is_demo_user", "has_quick_plays_support", "is_quick_play_singleplayer", "is_quick_play_multiplayer", "is_quick_play_realms"] {
-                variables.features.insert(feature.into(), false);
-            }
-            if let Some(logging) = &installed.dependencies.logging_configuration {
-                variables.values.insert("path".into(), logging.to_string_lossy().into_owned());
-            }
-            let plan = elarumi_platform::prepare_java_launch_plan(
-                &installed.details,
-                &java,
-                &installed.download.path,
-                &game_root,
-                &working_directory,
-                &variables,
-            )?;
-            let process = elarumi_runtime::GameProcess::start(&elarumi_runtime::ProcessSpec {
-                executable: plan.executable,
-                arguments: plan.arguments,
-                working_directory: plan.working_directory,
-                environment: Vec::new(),
-            })?;
-            Ok(process)
-        })();
-
-        match result {
-            Ok(process) => {
-                self.state.status = format!("Minecraft {} launched · PID {}", installed.details.id, process.id());
-                self.game_process = Some(process);
-            }
-            Err(error) => self.state.status = format!("Could not launch Minecraft: {error}"),
-        }
     }
 
     fn create_profile(&mut self) {
@@ -408,6 +379,83 @@ impl LauncherApp {
             Err(e) => self.state.status = e.to_string(),
         }
     }
+}
+
+fn launch_java_process(
+    installed: elarumi_platform::VersionInstallResult,
+    java: elarumi_platform::JavaInstallation,
+    identity: elarumi_auth::AccountIdentity,
+    credential: elarumi_auth::CredentialHandle,
+    client_id: String,
+    instance_id: String,
+) -> anyhow::Result<elarumi_runtime::GameProcess> {
+    let root = elarumi_storage::data_dir()?;
+    let game_root = root.join("downloads").join("java");
+    let working_directory = root.join("instances").join(instance_id);
+    std::fs::create_dir_all(&working_directory)?;
+    let auth_config = elarumi_auth::AuthConfig {
+        microsoft_client_id: client_id.clone(),
+        poll_timeout: Duration::from_secs(30),
+    };
+    let token = elarumi_auth::refresh_minecraft_token(&auth_config, &credential)?;
+    let mut variables = elarumi_platform::LaunchVariables::default();
+    let values = [
+        ("auth_player_name", identity.display_name.clone()),
+        ("auth_uuid", identity.uuid.clone()),
+        ("auth_access_token", token.clone()),
+        ("auth_session", format!("token:{token}:{}", identity.uuid)),
+        ("user_type", "msa".into()),
+        ("user_properties", "{}".into()),
+        ("clientid", client_id),
+        ("auth_xuid", identity.xuid.unwrap_or_default()),
+        ("version_name", installed.details.id.clone()),
+        ("version_type", installed.details.kind.clone()),
+        ("game_directory", working_directory.to_string_lossy().into_owned()),
+        ("assets_root", game_root.join("assets").to_string_lossy().into_owned()),
+        ("assets_index_name", installed.details.assets.clone().unwrap_or_else(|| "legacy".into())),
+        ("natives_directory", game_root.join("natives").join(&installed.details.id).to_string_lossy().into_owned()),
+        ("library_directory", game_root.join("libraries").to_string_lossy().into_owned()),
+        ("launcher_name", "Elarumi Client".into()),
+        ("launcher_version", "0.1.0".into()),
+        ("classpath_separator", if cfg!(windows) { ";".into() } else { ":".into() }),
+        ("resolution_width", "1280".into()),
+        ("resolution_height", "720".into()),
+        ("demo", "false".into()),
+        ("quickPlayPath", String::new()),
+        ("quickPlaySingleplayer", String::new()),
+        ("quickPlayMultiplayer", String::new()),
+        ("quickPlayRealms", String::new()),
+    ];
+    for (key, value) in values {
+        variables.values.insert(key.into(), value);
+    }
+    for feature in [
+        "has_custom_resolution",
+        "is_demo_user",
+        "has_quick_plays_support",
+        "is_quick_play_singleplayer",
+        "is_quick_play_multiplayer",
+        "is_quick_play_realms",
+    ] {
+        variables.features.insert(feature.into(), false);
+    }
+    if let Some(logging) = &installed.dependencies.logging_configuration {
+        variables.values.insert("path".into(), logging.to_string_lossy().into_owned());
+    }
+    let plan = elarumi_platform::prepare_java_launch_plan(
+        &installed.details,
+        &java,
+        &installed.download.path,
+        &game_root,
+        &working_directory,
+        &variables,
+    )?;
+    Ok(elarumi_runtime::GameProcess::start(&elarumi_runtime::ProcessSpec {
+        executable: plan.executable,
+        arguments: plan.arguments,
+        working_directory: plan.working_directory,
+        environment: Vec::new(),
+    })?)
 }
 
 impl eframe::App for LauncherApp {
@@ -438,10 +486,6 @@ impl eframe::App for LauncherApp {
         });
 
         self.dispatch_commands();
-        if self.state.request_launch {
-            self.state.request_launch = false;
-            self.launch_java();
-        }
         let process_exited = if let Some(process) = &mut self.game_process {
             match process.try_wait() {
                 Ok(Some(status)) => { self.state.status = format!("Minecraft exited with {status}"); true },
