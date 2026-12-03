@@ -772,8 +772,10 @@ pub fn install_version_dependencies(
     }
 
     if let Some(logging) = details.logging.as_ref().and_then(|metadata| metadata.client.as_ref()) {
-        let file_name = safe_component(&logging.file.id)?;
-        let destination = game_root.join("log_configs").join(file_name);
+        let relative_path = logging.file.path.as_deref().ok_or_else(|| {
+            PlatformError::InvalidMetadata("Logging configuration is missing its relative path".into())
+        })?;
+        let destination = game_root.join("log_configs").join(safe_relative_path(relative_path)?);
         if !destination.exists() || !file_matches(&destination, &logging.file)? {
             if destination.exists() {
                 std::fs::remove_file(&destination)?;
