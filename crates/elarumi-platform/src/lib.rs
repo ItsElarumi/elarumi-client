@@ -122,6 +122,19 @@ pub struct VersionDetails {
     pub arguments: Option<VersionArguments>,
     #[serde(default, rename = "minecraftArguments")]
     pub minecraft_arguments: Option<String>,
+    #[serde(default)]
+    pub logging: Option<LoggingMetadata>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct LoggingMetadata {
+    pub client: Option<LoggingClient>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct LoggingClient {
+    pub argument: String,
+    pub file: DownloadArtifact,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -258,6 +271,7 @@ pub struct DependencyInstallSummary {
     pub native_libraries_downloaded: usize,
     pub assets_downloaded: usize,
     pub bytes_downloaded: u64,
+    pub logging_configuration: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -468,6 +482,16 @@ pub fn prepare_java_launch_plan(
     } else {
         vec![std::ffi::OsString::from("-cp"), classpath.clone()]
     };
+    if let Some(logging) = details.logging.as_ref().and_then(|metadata| metadata.client.as_ref()) {
+        let configured_path = resolved_variables.values.get("path").ok_or_else(|| {
+            PlatformError::InvalidMetadata("Missing launch variable: path (verified logging configuration)".into())
+        })?;
+        let configured_path = PathBuf::from(configured_path);
+        if !file_matches(&configured_path, &logging.file)? {
+            return Err(PlatformError::Integrity("Logging configuration is missing or failed verification".into()));
+        }
+        arguments.push(std::ffi::OsString::from(resolve_placeholders(&logging.argument, &resolved_variables)?));
+    }
     arguments.push(std::ffi::OsString::from(&details.main_class));
     if let Some(version_arguments) = &details.arguments {
         arguments.extend(
@@ -745,6 +769,23 @@ pub fn install_version_dependencies(
             &natives_root,
             library.extract.as_ref(),
         )?;
+    }
+
+    if let Some(logging) = details.logging.as_ref().and_then(|metadata| metadata.client.as_ref()) {
+        let file_name = safe_component(&logging.file.id)?;
+        let destination = game_root.join("log_configs").join(file_name);
+        if !destination.exists() || !file_matches(&destination, &logging.file)? {
+            if destination.exists() {
+                std::fs::remove_file(&destination)?;
+            }
+            let downloaded = download_verified_artifact(
+                &logging.file,
+                &destination,
+                &["piston-data.mojang.com", "launcher.mojang.com", "launchermeta.mojang.com"],
+            )?;
+            summary.bytes_downloaded = summary.bytes_downloaded.saturating_add(downloaded.size);
+        }
+        summary.logging_configuration = Some(destination);
     }
 
     if let Some(reference) = &details.asset_index {
