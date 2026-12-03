@@ -28,7 +28,7 @@
 - [ ] Official Microsoft authentication integration.
 - [x] Java version metadata and common library/asset resolution.
 - [x] Native library download and extraction.
-- [ ] Download and apply per-version logging configuration.\n- [x] Legacy argument tokenization.\n- [ ] Complete launch-variable population.
+- [x] Download and verify per-version logging configuration; launch plans require its verified `path` variable.\n- [x] Legacy argument tokenization.\n- [ ] Complete launch-variable population.
 - [ ] Launch Java with supported arguments.
 - [ ] Bedrock launch handoff where supported.
 - [ ] No proprietary game files bundled in releases.
