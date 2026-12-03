@@ -1118,6 +1118,40 @@ pub fn parse_java_version(output: &str) -> Option<String> {
     None
 }
 
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BedrockDataLocation {
+    pub path: PathBuf,
+    pub source: &'static str,
+    pub official_store_install: bool,
+}
+
+/// Locates known Bedrock data directories without modifying or launching the game.
+/// Windows Store package paths are treated as official; community launcher paths
+/// on Linux are labelled explicitly and are not represented as Microsoft installs.
+pub fn discover_bedrock_data_locations() -> Vec<BedrockDataLocation> {
+    let mut candidates: Vec<(PathBuf, &'static str, bool)> = Vec::new();
+    #[cfg(windows)]
+    if let Some(local) = env::var_os("LOCALAPPDATA") {
+        let packages = PathBuf::from(local).join("Packages");
+        for package in ["Microsoft.MinecraftUWP_8wekyb3d8bbwe", "Microsoft.MinecraftWindowsBeta_8wekyb3d8bbwe"] {
+            candidates.push((packages.join(package).join("LocalState").join("games").join("com.mojang"), "Microsoft Store package data", true));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(home) = env::var_os("HOME") {
+        candidates.push((PathBuf::from(home).join("Library/Application Support/mcpelauncher/games/com.mojang"), "Community launcher data", false));
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(home) = env::var_os("HOME") {
+        candidates.push((PathBuf::from(home).join(".local/share/mcpelauncher/games/com.mojang"), "Community launcher data", false));
+        candidates.push((PathBuf::from(home).join(".var/app/io.mrarm.mcpelauncher/data/mcpelauncher/games/com.mojang"), "Flatpak community launcher data", false));
+    }
+    candidates.into_iter().filter_map(|(path, source, official_store_install)| {
+        path.is_dir().then_some(BedrockDataLocation { path, source, official_store_install })
+    }).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
