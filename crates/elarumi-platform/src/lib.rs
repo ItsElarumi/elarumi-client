@@ -1144,8 +1144,9 @@ pub fn discover_bedrock_data_locations() -> Vec<BedrockDataLocation> {
     }
     #[cfg(target_os = "linux")]
     if let Some(home) = env::var_os("HOME") {
-        candidates.push((PathBuf::from(home).join(".local/share/mcpelauncher/games/com.mojang"), "Community launcher data", false));
-        candidates.push((PathBuf::from(home).join(".var/app/io.mrarm.mcpelauncher/data/mcpelauncher/games/com.mojang"), "Flatpak community launcher data", false));
+        let home = PathBuf::from(home);
+        candidates.push((home.join(".local/share/mcpelauncher/games/com.mojang"), "Community launcher data", false));
+        candidates.push((home.join(".var/app/io.mrarm.mcpelauncher/data/mcpelauncher/games/com.mojang"), "Flatpak community launcher data", false));
     }
     candidates.into_iter().filter_map(|(path, source, official_store_install)| {
         path.is_dir().then_some(BedrockDataLocation { path, source, official_store_install })
