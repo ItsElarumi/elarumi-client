@@ -1152,6 +1152,87 @@ pub fn discover_bedrock_data_locations() -> Vec<BedrockDataLocation> {
     }).collect()
 }
 
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JavaServerStatus {
+    pub version_name: String,
+    pub protocol: i64,
+    pub players_online: u64,
+    pub players_max: u64,
+    pub description: String,
+}
+
+/// One explicit Java status ping. No periodic scans or port sweeps.
+pub fn query_java_server_status(host: &str, port: u16, timeout: Duration) -> Result<JavaServerStatus, PlatformError> {
+    use std::io::{Read, Write};
+    use std::net::ToSocketAddrs;
+    if host.is_empty() || host.len() > 253 || host.chars().any(char::is_whitespace) || port == 0 {
+        return Err(PlatformError::InvalidMetadata("Invalid server host or port".into()));
+    }
+    let address = (host, port).to_socket_addrs()?.next()
+        .ok_or_else(|| PlatformError::InvalidMetadata("Server host did not resolve".into()))?;
+    let mut stream = std::net::TcpStream::connect_timeout(&address, timeout)?;
+    stream.set_read_timeout(Some(timeout))?;
+    stream.set_write_timeout(Some(timeout))?;
+
+    let mut handshake = Vec::new();
+    write_varint(&mut handshake, 0)?;
+    write_varint(&mut handshake, 765)?;
+    write_varint(&mut handshake, host.len() as i32)?;
+    handshake.extend_from_slice(host.as_bytes());
+    handshake.extend_from_slice(&port.to_be_bytes());
+    write_varint(&mut handshake, 1)?;
+    let mut packet = Vec::new();
+    write_varint(&mut packet, handshake.len() as i32)?;
+    packet.extend_from_slice(&handshake);
+    stream.write_all(&packet)?;
+    stream.write_all(&[1, 0])?;
+
+    let packet_length = read_varint(&mut stream)?;
+    if !(1..=1_048_576).contains(&packet_length) {
+        return Err(PlatformError::InvalidMetadata("Server status packet size is invalid".into()));
+    }
+    if read_varint(&mut stream)? != 0 {
+        return Err(PlatformError::InvalidMetadata("Unexpected server status packet".into()));
+    }
+    let json_length = read_varint(&mut stream)?;
+    if json_length < 2 || json_length > packet_length {
+        return Err(PlatformError::InvalidMetadata("Server status JSON length is invalid".into()));
+    }
+    let mut bytes = vec![0_u8; json_length as usize];
+    stream.read_exact(&mut bytes)?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|error| PlatformError::InvalidMetadata(error.to_string()))?;
+    let version = value.get("version").ok_or_else(|| PlatformError::InvalidMetadata("Missing server version".into()))?;
+    let players = value.get("players").ok_or_else(|| PlatformError::InvalidMetadata("Missing server player summary".into()))?;
+    Ok(JavaServerStatus {
+        version_name: version.get("name").and_then(serde_json::Value::as_str).unwrap_or("Unknown").to_owned(),
+        protocol: version.get("protocol").and_then(serde_json::Value::as_i64).unwrap_or(-1),
+        players_online: players.get("online").and_then(serde_json::Value::as_u64).unwrap_or(0),
+        players_max: players.get("max").and_then(serde_json::Value::as_u64).unwrap_or(0),
+        description: value.get("description").and_then(|v| v.get("text")).and_then(serde_json::Value::as_str)
+            .or_else(|| value.get("description").and_then(serde_json::Value::as_str)).unwrap_or("").to_owned(),
+    })
+}
+
+fn write_varint(output: &mut Vec<u8>, mut value: i32) -> Result<(), PlatformError> {
+    loop {
+        if value & !0x7f == 0 { output.push(value as u8); return Ok(()); }
+        output.push(((value & 0x7f) | 0x80) as u8);
+        value = ((value as u32) >> 7) as i32;
+    }
+}
+fn read_varint(reader: &mut impl std::io::Read) -> Result<i32, PlatformError> {
+    let mut result = 0_i32;
+    for index in 0..5 {
+        let mut byte = [0_u8; 1];
+        reader.read_exact(&mut byte)?;
+        result |= ((byte[0] & 0x7f) as i32) << (7 * index);
+        if byte[0] & 0x80 == 0 { return Ok(result); }
+    }
+    Err(PlatformError::InvalidMetadata("Server sent an oversized VarInt".into()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
