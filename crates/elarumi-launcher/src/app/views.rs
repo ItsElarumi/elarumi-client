@@ -246,6 +246,8 @@ pub(super) fn settings(ui: &mut egui::Ui, state: &mut LauncherState) {
     ui.heading("Preferences");
     ui.group(|ui| {
         ui.heading("Microsoft account");
+        ui.label("Microsoft Entra public-client application ID");
+        ui.text_edit_singleline(&mut state.microsoft_client_id);
         if let Some(account) = &state.auth_account {
             ui.label(format!("Signed in as {}", account.identity.display_name));
             ui.label(format!("Xbox/Minecraft profile ID: {}", account.identity.uuid));
@@ -254,8 +256,6 @@ pub(super) fn settings(ui: &mut egui::Ui, state: &mut LauncherState) {
             }
         } else {
             ui.label("Sign in through Microsoft's official device-code page. Elarumi Client never asks for your Microsoft password.");
-            ui.label("Microsoft Entra public-client application ID");
-            ui.text_edit_singleline(&mut state.microsoft_client_id);
             if ui.add_enabled(!state.auth_loading && !state.microsoft_client_id.trim().is_empty(), egui::Button::new("Start Microsoft sign-in")).clicked() {
                 state.request_auth_start = true;
             }
