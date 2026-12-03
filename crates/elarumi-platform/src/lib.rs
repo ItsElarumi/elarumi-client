@@ -32,6 +32,8 @@ pub enum PlatformError {
     InvalidMetadata(String),
     #[error("Local file operation failed: {0}")]
     Io(#[from] std::io::Error),
+    #[error("Native archive error: {0}")]
+    Archive(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -207,12 +209,24 @@ pub struct LibraryEntry {
     pub downloads: Option<LibraryDownloads>,
     #[serde(default)]
     pub rules: Option<Vec<LibraryRule>>,
+    #[serde(default)]
+    pub natives: Option<HashMap<String, String>>,
+    #[serde(default)]
+    pub extract: Option<LibraryExtract>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct LibraryExtract {
+    #[serde(default)]
+    pub exclude: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct LibraryDownloads {
     #[serde(default)]
     pub artifact: Option<DownloadArtifact>,
+    #[serde(default)]
+    pub classifiers: Option<HashMap<String, DownloadArtifact>>,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -241,6 +255,7 @@ pub struct AssetObject {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DependencyInstallSummary {
     pub libraries_downloaded: usize,
+    pub native_libraries_downloaded: usize,
     pub assets_downloaded: usize,
     pub bytes_downloaded: u64,
 }
@@ -651,6 +666,43 @@ pub fn install_version_dependencies(
         summary.bytes_downloaded = summary.bytes_downloaded.saturating_add(downloaded.size);
     }
 
+    let os_key = if cfg!(windows) { "windows" } else if cfg!(target_os = "macos") { "osx" } else { "linux" };
+    let arch_key = if cfg!(target_pointer_width = "64") { "64" } else { "32" };
+    let natives_root = game_root.join("natives").join(&details.id);
+    for library in &details.libraries {
+        if !library_applies_to_current_os(library) {
+            continue;
+        }
+        let Some(native_template) = library.natives.as_ref().and_then(|natives| natives.get(os_key)) else {
+            continue;
+        };
+        let classifier = native_template.replace(concat!("$", "{arch}"), arch_key);
+        let Some(artifact) = library.downloads.as_ref()
+            .and_then(|downloads| downloads.classifiers.as_ref())
+            .and_then(|classifiers| classifiers.get(&classifier)) else {
+                continue;
+            };
+        let relative = artifact.path.as_deref().ok_or_else(|| {
+            PlatformError::InvalidMetadata("Native library artifact has no relative path".into())
+        })?;
+        let archive_path = game_root.join("libraries").join(safe_relative_path(relative)?);
+        if !archive_path.exists() || !file_matches(&archive_path, artifact)? {
+            if archive_path.exists() { std::fs::remove_file(&archive_path)?; }
+            let downloaded = download_verified_artifact(
+                artifact,
+                &archive_path,
+                &["libraries.minecraft.net", "piston-data.mojang.com"],
+            )?;
+            summary.bytes_downloaded = summary.bytes_downloaded.saturating_add(downloaded.size);
+            summary.native_libraries_downloaded += 1;
+        }
+        extract_native_archive(
+            &archive_path,
+            &natives_root,
+            library.extract.as_ref(),
+        )?;
+    }
+
     if let Some(reference) = &details.asset_index {
         validate_sha1(&reference.sha1)?;
         if reference.size == 0 || reference.size > 64 * 1024 * 1024 {
@@ -712,6 +764,49 @@ pub fn install_version_dependencies(
         }
     }
     Ok(summary)
+}
+
+
+fn extract_native_archive(
+    archive_path: &Path,
+    destination: &Path,
+    extraction: Option<&LibraryExtract>,
+) -> Result<(), PlatformError> {
+    use std::io::Write;
+    std::fs::create_dir_all(destination)?;
+    let file = std::fs::File::open(archive_path)?;
+    let mut archive = zip::ZipArchive::new(file)
+        .map_err(|error| PlatformError::Archive(error.to_string()))?;
+    let excludes = extraction.map(|config| config.exclude.as_slice()).unwrap_or(&[]);
+    let mut extracted_bytes = 0_u64;
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index)
+            .map_err(|error| PlatformError::Archive(error.to_string()))?;
+        if entry.is_dir() { continue; }
+        let Some(relative) = entry.enclosed_name().map(Path::to_path_buf) else {
+            return Err(PlatformError::InvalidMetadata("Native archive contains an unsafe path".into()));
+        };
+        if relative.components().any(|part| {
+            part.as_os_str().to_string_lossy().starts_with("META-INF")
+        }) || excludes.iter().any(|prefix| relative.to_string_lossy().starts_with(prefix)) {
+            continue;
+        }
+        let size = entry.size();
+        if size > 256 * 1024 * 1024 || extracted_bytes.saturating_add(size) > 1024 * 1024 * 1024 {
+            return Err(PlatformError::InvalidMetadata("Native archive exceeds extraction limits".into()));
+        }
+        if entry.unix_mode().is_some_and(|mode| mode & 0o170000 == 0o120000) {
+            continue;
+        }
+        let output = destination.join(relative);
+        if let Some(parent) = output.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut file = std::fs::File::create(output)?;
+        extracted_bytes = extracted_bytes.saturating_add(std::io::copy(&mut entry, &mut file)?);
+        file.flush()?;
+    }
+    Ok(())
 }
 
 fn safe_component(value: &str) -> Result<&str, PlatformError> {
