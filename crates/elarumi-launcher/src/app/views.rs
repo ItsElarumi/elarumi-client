@@ -193,17 +193,40 @@ pub(super) fn servers(ui: &mut egui::Ui, state: &mut LauncherState) {
     }
 }
 
-pub(super) fn mods(ui: &mut egui::Ui) {
+pub(super) fn mods(ui: &mut egui::Ui, state: &mut LauncherState) {
     ui.heading("Mods, resource packs & add-ons");
-    ui.label("A single library for Java mods and Bedrock content, with edition-aware compatibility.");
-    ui.add_space(12.0);
-    ui.group(|ui| {
-        ui.heading("Planned integrations");
-        ui.label("Modrinth · CurseForge · Fabric · Quilt · Forge · NeoForge");
-        ui.label("Bedrock add-ons and resource packs");
-        ui.label("Hash verification, safe archive paths and clear source attribution");
+    ui.label("Search Modrinth for Java mods. Results are informational until you choose a compatible file to install.");
+    ui.add_space(10.0);
+    ui.horizontal(|ui| {
+        ui.text_edit_singleline(&mut state.mod_search_query);
+        if ui.add_enabled(!state.mod_search_loading && !state.mod_search_query.trim().is_empty(), egui::Button::new("Search Modrinth")).clicked() {
+            state.request_mod_search = true;
+        }
     });
-    ui.label("Third-party downloads will follow each provider's API terms and user approval.");
+    if state.mod_search_loading { ui.label("Searching Modrinth…"); }
+    for project in &state.mod_search_results {
+        ui.group(|ui| {
+            ui.horizontal(|ui| {
+                ui.strong(&project.title);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(egui::RichText::new(format!("{} downloads", project.downloads)).small().weak());
+                });
+            });
+            ui.label(&project.description);
+            ui.label(format!("Author: {} · Slug: {}", project.author, project.slug));
+            ui.hyperlink_to("View on Modrinth", format!("https://modrinth.com/mod/{}", project.slug));
+        });
+    }
+    if !state.mod_search_loading && state.mod_search_results.is_empty() {
+        ui.label("Search for a mod to see compatible projects from Modrinth.");
+    }
+    ui.add_space(18.0);
+    ui.group(|ui| {
+        ui.heading("Other integrations");
+        ui.label("CurseForge API client is available when you supply your own API key.");
+        ui.label("Fabric · Quilt · Forge · NeoForge compatibility and Bedrock add-on support are separate installation stages.");
+        ui.label("Downloads require verified provider hashes and an explicit installation action.");
+    });
 }
 
 pub(super) fn settings(ui: &mut egui::Ui, state: &LauncherState) {
