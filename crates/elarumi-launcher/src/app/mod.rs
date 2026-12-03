@@ -92,7 +92,18 @@ impl LauncherApp {
             self.state.device_code = None;
             match result {
                 Ok(account) => {
-                    self.state.status = format!("Signed in as {}", account.identity.display_name);
+                    let saved = elarumi_storage::StoredAccount {
+                        provider: "microsoft".into(),
+                        subject: account.identity.subject.clone(),
+                        display_name: account.identity.display_name.clone(),
+                        uuid: account.identity.uuid.clone(),
+                        credential_id: account.credential.vault_id().to_owned(),
+                    };
+                    let persistence = elarumi_storage::save_account(&saved);
+                    self.state.status = match persistence {
+                        Ok(()) => format!("Signed in as {}", account.identity.display_name),
+                        Err(error) => format!("Signed in, but account metadata could not be saved: {error}"),
+                    };
                     self.state.auth_account = Some(account);
                 }
                 Err(error) => self.state.status = format!("Microsoft sign-in failed: {error}"),
@@ -117,6 +128,7 @@ impl LauncherApp {
             self.state.request_auth_logout = false;
             if let Some(account) = self.state.auth_account.take() {
                 let _ = elarumi_auth::remove_credentials(&account.credential);
+                let _ = elarumi_storage::remove_account();
                 self.state.status = "Signed out · local profile data retained".into();
             }
             self.state.device_code = None;
