@@ -69,7 +69,15 @@ impl LauncherApp {
             }
         }
 
-        if self.state.manifest_loading || self.state.install_loading {
+        if let Ok(result) = self.state.mod_search_rx.try_recv() {
+            self.state.mod_search_loading = false;
+            match result {
+                Ok(projects) => { self.state.mod_search_results = projects; self.state.status = "Modrinth results refreshed".into(); }
+                Err(error) => self.state.status = format!("Mod search failed: {error}"),
+            }
+        }
+
+        if self.state.manifest_loading || self.state.install_loading || self.state.mod_search_loading {
             ctx.request_repaint_after(Duration::from_millis(180));
         }
     }
@@ -112,6 +120,22 @@ impl LauncherApp {
                             let _ = sender.send(result);
                         });
                 }
+            }
+        }
+
+        if self.state.request_mod_search {
+            self.state.request_mod_search = false;
+            if !self.state.mod_search_loading {
+                self.state.mod_search_loading = true;
+                let sender = self.state.mod_search_tx.clone();
+                let query = self.state.mod_search_query.clone();
+                let _ = std::thread::Builder::new().name("elarumi-modrinth-search".into()).spawn(move || {
+                    let result = elarumi_mods::ModrinthClient::new("ElarumiClient/0.1.0")
+                        .and_then(|client| client.search(&query, "mod", None, None, 20))
+                        .map(|response| response.hits)
+                        .map_err(|error| error.to_string());
+                    let _ = sender.send(result);
+                });
             }
         }
 
@@ -162,7 +186,7 @@ impl eframe::App for LauncherApp {
                     Page::Home => views::home(ui, &mut self.state),
                     Page::Instances => views::instances(ui, &mut self.state),
                     Page::Servers => views::servers(ui, &mut self.state),
-                    Page::Mods => views::mods(ui),
+                    Page::Mods => views::mods(ui, &mut self.state),
                     Page::Settings => views::settings(ui, &self.state),
                 }
             });
