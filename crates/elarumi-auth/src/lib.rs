@@ -23,6 +23,7 @@ pub struct AccountIdentity {
     pub subject: String,
     pub display_name: String,
     pub uuid: String,
+    pub xuid: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -178,6 +179,8 @@ pub fn complete_device_code(
         subject: string_at(&profile, &["id"] )?,
         display_name: string_at(&profile, &["name"] )?,
         uuid: string_at(&profile, &["id"] )?,
+        xuid: xsts.get("DisplayClaims").and_then(|v| v.get("xui")).and_then(|v| v.get(0))
+            .and_then(|v| v.get("xid")).and_then(Value::as_str).map(str::to_owned),
     };
 
     // Keep only the Minecraft Services access token in the OS vault. The
