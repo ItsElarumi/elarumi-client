@@ -783,7 +783,7 @@ fn extract_native_archive(
         let mut entry = archive.by_index(index)
             .map_err(|error| PlatformError::Archive(error.to_string()))?;
         if entry.is_dir() { continue; }
-        let Some(relative) = entry.enclosed_name().map(Path::to_path_buf) else {
+        let Some(relative) = entry.enclosed_name().map(|path| path.to_path_buf()) else {
             return Err(PlatformError::InvalidMetadata("Native archive contains an unsafe path".into()));
         };
         if relative.components().any(|part| {
@@ -1147,6 +1147,8 @@ mod tests {
                 action: "allow".into(),
                 os: Some(LibraryRuleOs { name: Some(if cfg!(windows) { "windows" } else if cfg!(target_os = "macos") { "osx" } else { "linux" }.into()) }),
             }]),
+            natives: None,
+            extract: None,
         };
         let denied = LibraryEntry {
             downloads: None,
@@ -1154,6 +1156,8 @@ mod tests {
                 action: "allow".into(),
                 os: Some(LibraryRuleOs { name: Some("unsupported-os".into()) }),
             }]),
+            natives: None,
+            extract: None,
         };
         assert!(library_applies_to_current_os(&allowed));
         assert!(!library_applies_to_current_os(&denied));
