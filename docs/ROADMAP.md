@@ -19,14 +19,16 @@
 - [ ] Native classifier downloads/extraction and advanced library rule evaluation.
 - [x] Validate installed Java major version and build a checksum-verified Java classpath.
 - [x] Resolve modern Mojang JVM/game arguments and placeholders from caller-supplied launch variables.
-- [ ] Native classifier extraction, legacy argument tokenization and complete launch-variable population.
+- [x] Download and safely extract platform-specific native classifiers.
+- [ ] Legacy argument tokenization and complete launch-variable population.
 - [ ] Safe process supervision and log capture.
 - [ ] Bedrock Windows discovery through documented mechanisms.
 
 ## 0.3 — Game launching
 - [ ] Official Microsoft authentication integration.
 - [x] Java version metadata and common library/asset resolution.
-- [ ] Native libraries, logging configuration, legacy argument tokenization and complete launch-variable population.
+- [x] Native library download and extraction.
+- [ ] Logging configuration, legacy argument tokenization and complete launch-variable population.
 - [ ] Launch Java with supported arguments.
 - [ ] Bedrock launch handoff where supported.
 - [ ] No proprietary game files bundled in releases.
