@@ -20,7 +20,7 @@
 - [x] Validate installed Java major version and build a checksum-verified Java classpath.
 - [x] Resolve modern Mojang JVM/game arguments and placeholders from caller-supplied launch variables.
 - [x] Download and safely extract platform-specific native classifiers.
-- [ ] Legacy argument tokenization and complete launch-variable population.
+- [x] Tokenize legacy `minecraftArguments` safely without shell execution.\n- [ ] Complete launch-variable population.
 - [ ] Safe process supervision and log capture.
 - [ ] Bedrock Windows discovery through documented mechanisms.
 
@@ -28,7 +28,7 @@
 - [ ] Official Microsoft authentication integration.
 - [x] Java version metadata and common library/asset resolution.
 - [x] Native library download and extraction.
-- [ ] Logging configuration, legacy argument tokenization and complete launch-variable population.
+- [ ] Download and apply per-version logging configuration.\n- [x] Legacy argument tokenization.\n- [ ] Complete launch-variable population.
 - [ ] Launch Java with supported arguments.
 - [ ] Bedrock launch handoff where supported.
 - [ ] No proprietary game files bundled in releases.
