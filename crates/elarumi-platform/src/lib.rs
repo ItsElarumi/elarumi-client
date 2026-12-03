@@ -237,7 +237,15 @@ pub fn download_verified_client(
     artifact: &DownloadArtifact,
     destination: &Path,
 ) -> Result<VerifiedDownload, PlatformError> {
-    validate_mojang_url(&artifact.url, &["piston-data.mojang.com"])?;
+    download_verified_artifact(artifact, destination, &["piston-data.mojang.com"])
+}
+
+fn download_verified_artifact(
+    artifact: &DownloadArtifact,
+    destination: &Path,
+    allowed_hosts: &[&str],
+) -> Result<VerifiedDownload, PlatformError> {
+    validate_mojang_url(&artifact.url, allowed_hosts)?;
     validate_sha1(&artifact.sha1)?;
     if artifact.size == 0 || artifact.size > 1_073_741_824 {
         return Err(PlatformError::InvalidMetadata(
@@ -337,6 +345,153 @@ pub fn download_official_client_version(
     let download = download_verified_client(&details.downloads.client, &destination)?;
     let dependencies = install_version_dependencies(&details, install_root)?;
     Ok(VersionInstallResult { details, download, dependencies })
+}
+
+
+/// Install common libraries and asset objects listed in Mojang's version JSON.
+/// OS-filtered libraries are respected; native classifiers are intentionally
+/// deferred until native extraction and launch support are implemented.
+pub fn install_version_dependencies(
+    details: &VersionDetails,
+    game_root: &Path,
+) -> Result<DependencyInstallSummary, PlatformError> {
+    let mut summary = DependencyInstallSummary::default();
+
+    for library in &details.libraries {
+        if !library_applies_to_current_os(library) {
+            continue;
+        }
+        let Some(artifact) = library.downloads.as_ref().and_then(|downloads| downloads.artifact.as_ref()) else {
+            continue;
+        };
+        let relative = artifact.path.as_deref().ok_or_else(|| {
+            PlatformError::InvalidMetadata("Library artifact has no relative path".into())
+        })?;
+        let relative_path = safe_relative_path(relative)?;
+        let destination = game_root.join("libraries").join(relative_path);
+        if destination.exists() {
+            if file_matches(&destination, artifact)? {
+                continue;
+            }
+            std::fs::remove_file(&destination)?;
+        }
+        let downloaded = download_verified_artifact(
+            artifact,
+            &destination,
+            &["libraries.minecraft.net", "piston-data.mojang.com"],
+        )?;
+        summary.libraries_downloaded += 1;
+        summary.bytes_downloaded = summary.bytes_downloaded.saturating_add(downloaded.size);
+    }
+
+    if let Some(reference) = &details.asset_index {
+        validate_sha1(&reference.sha1)?;
+        if reference.size == 0 || reference.size > 64 * 1024 * 1024 {
+            return Err(PlatformError::InvalidMetadata("Asset index size is outside the accepted limit".into()));
+        }
+        let index_dir = game_root.join("assets").join("indexes");
+        std::fs::create_dir_all(&index_dir)?;
+        let id = safe_component(&reference.id)?;
+        let index_path = index_dir.join(format!("{id}.json"));
+        let index_artifact = DownloadArtifact {
+            sha1: reference.sha1.clone(),
+            size: reference.size,
+            url: reference.url.clone(),
+            path: None,
+        };
+        validate_mojang_url(&index_artifact.url, &["piston-meta.mojang.com", "launchermeta.mojang.com"])?;
+        if !index_path.exists() || !file_matches(&index_path, &index_artifact)? {
+            if index_path.exists() {
+                std::fs::remove_file(&index_path)?;
+            }
+            let downloaded = download_verified_artifact(
+                &index_artifact,
+                &index_path,
+                &["piston-meta.mojang.com", "launchermeta.mojang.com"],
+            )?;
+            summary.bytes_downloaded = summary.bytes_downloaded.saturating_add(downloaded.size);
+        }
+        let index: AssetIndex = serde_json::from_slice(&std::fs::read(&index_path)?)
+            .map_err(|error| PlatformError::InvalidMetadata(error.to_string()))?;
+        if index.objects.len() > 2_000_000 {
+            return Err(PlatformError::InvalidMetadata("Asset index contains too many objects".into()));
+        }
+        for object in index.objects.values() {
+            validate_sha1(&object.hash)?;
+            if object.size == 0 || object.size > 512 * 1024 * 1024 {
+                return Err(PlatformError::InvalidMetadata("Asset object size is outside the accepted limit".into()));
+            }
+            let prefix = &object.hash[..2];
+            let destination = game_root.join("assets").join("objects").join(prefix).join(&object.hash);
+            let artifact = DownloadArtifact {
+                sha1: object.hash.clone(),
+                size: object.size,
+                url: format!("https://resources.download.minecraft.net/{prefix}/{}", object.hash),
+                path: None,
+            };
+            if destination.exists() && file_matches(&destination, &artifact)? {
+                continue;
+            }
+            if destination.exists() {
+                std::fs::remove_file(&destination)?;
+            }
+            let downloaded = download_verified_artifact(
+                &artifact,
+                &destination,
+                &["resources.download.minecraft.net"],
+            )?;
+            summary.assets_downloaded += 1;
+            summary.bytes_downloaded = summary.bytes_downloaded.saturating_add(downloaded.size);
+        }
+    }
+    Ok(summary)
+}
+
+fn safe_component(value: &str) -> Result<&str, PlatformError> {
+    if value.is_empty() || !value.chars().all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c)) {
+        return Err(PlatformError::InvalidMetadata("Unsafe metadata path component".into()));
+    }
+    Ok(value)
+}
+
+fn safe_relative_path(value: &str) -> Result<PathBuf, PlatformError> {
+    let path = Path::new(value);
+    if path.is_empty() || path.is_absolute()
+        || path.components().any(|part| !matches!(part, std::path::Component::Normal(_)))
+    {
+        return Err(PlatformError::InvalidMetadata("Unsafe library artifact path".into()));
+    }
+    Ok(path.to_path_buf())
+}
+
+fn file_matches(path: &Path, artifact: &DownloadArtifact) -> Result<bool, PlatformError> {
+    use std::io::Read;
+    let metadata = std::fs::metadata(path)?;
+    if metadata.len() != artifact.size {
+        return Ok(false);
+    }
+    let mut file = std::fs::File::open(path)?;
+    let mut digest = sha1::Sha1::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let count = file.read(&mut buffer)?;
+        if count == 0 { break; }
+        digest.update(&buffer[..count]);
+    }
+    Ok(format!("{:x}", digest.finalize()).eq_ignore_ascii_case(&artifact.sha1))
+}
+
+fn library_applies_to_current_os(library: &LibraryEntry) -> bool {
+    let Some(rules) = &library.rules else { return true; };
+    let os_name = if cfg!(windows) { "windows" } else if cfg!(target_os = "macos") { "osx" } else { "linux" };
+    let mut allowed = false;
+    for rule in rules {
+        let matches = rule.os.as_ref().and_then(|os| os.name.as_deref()).is_none_or(|name| name == os_name);
+        if matches {
+            allowed = rule.action == "allow";
+        }
+    }
+    allowed
 }
 
 fn metadata_http_client() -> Result<reqwest::blocking::Client, PlatformError> {
