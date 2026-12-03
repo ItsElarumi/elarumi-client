@@ -65,6 +65,7 @@ pub(super) struct LauncherState {
     pub(super) auth_loading: bool,
     pub(super) request_auth_start: bool,
     pub(super) request_auth_finish: bool,
+    pub(super) request_auth_logout: bool,
     pub(super) status: String,
 }
 
@@ -95,7 +96,7 @@ impl LauncherState {
             microsoft_client_id: std::env::var("ELARUMI_MICROSOFT_CLIENT_ID").unwrap_or_default(),
             auth_start_tx, auth_start_rx, auth_finish_tx, auth_finish_rx,
             device_code: None, auth_account: None, auth_loading: false,
-            request_auth_start: false, request_auth_finish: false,
+            request_auth_start: false, request_auth_finish: false, request_auth_logout: false,
             status: "Ready · local-first mode".into(),
         }
     }
