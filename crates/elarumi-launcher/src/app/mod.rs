@@ -1,0 +1,195 @@
+mod state;
+mod theme;
+mod views;
+
+use eframe::egui;
+use state::{LauncherState, Page};
+use std::sync::mpsc;
+use std::time::Duration;
+
+pub fn run() -> eframe::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .init();
+
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("Elarumi Client")
+            .with_inner_size([1280.0, 820.0])
+            .with_min_inner_size([960.0, 640.0]),
+        ..Default::default()
+    };
+
+    eframe::run_native(
+        "Elarumi Client",
+        options,
+        Box::new(|cc| Ok(Box::new(LauncherApp::new(cc)))),
+    )
+}
+
+struct LauncherApp {
+    state: LauncherState,
+}
+
+impl LauncherApp {
+    fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        theme::apply(&cc.egui_ctx);
+        Self { state: LauncherState::new() }
+    }
+
+    fn poll_background_tasks(&mut self, ctx: &egui::Context) {
+        if let Ok(result) = self.state.manifest_rx.try_recv() {
+            self.state.manifest_loading = false;
+            match result {
+                Ok(manifest) => {
+                    let release = manifest.latest.release.clone();
+                    self.state.latest_release = manifest.versions.iter()
+                        .find(|v| v.id == release).cloned();
+                    self.state.latest_versions = Some((
+                        manifest.latest.release,
+                        manifest.latest.snapshot,
+                        manifest.versions.len(),
+                    ));
+                    self.state.status = "Official version catalogue refreshed".into();
+                }
+                Err(error) => self.state.status = format!("Metadata request failed: {error}"),
+            }
+        }
+
+        if let Ok(result) = self.state.install_rx.try_recv() {
+            self.state.install_loading = false;
+            match result {
+                Ok(installed) => {
+                    self.state.status = format!("Minecraft {} verified and downloaded", installed.details.id);
+                    self.state.install_result = Some(installed);
+                }
+                Err(error) => self.state.status = format!("Install failed: {error}"),
+            }
+        }
+
+        if self.state.manifest_loading || self.state.install_loading {
+            ctx.request_repaint_after(Duration::from_millis(180));
+        }
+    }
+
+    fn start_manifest_fetch(&mut self) {
+        if self.state.manifest_loading { return; }
+        self.state.manifest_loading = true;
+        let sender = self.state.manifest_tx.clone();
+        std::thread::Builder::new()
+            .name("elarumi-metadata".into())
+            .spawn(move || {
+                let result = elarumi_platform::fetch_java_version_manifest()
+                    .map_err(|e| e.to_string());
+                let _ = sender.send(result);
+            })
+            .ok();
+    }
+
+    fn start_install(&mut self) {
+        let Some(version) = self.state.latest_release.clone() else { return; };
+        if self.state.install_loading { return; }
+        self.state.install_loading = true;
+        self.state.install_result = None;
+        let sender = self.state.install_tx.clone();
+        std::thread::Builder::new()
+            .name("elarumi-install".into())
+            .spawn(move || {
+                let result = elarumi_storage::data_dir()
+                    .map_err(|e| e.to_string())
+                    .and_then(|root| elarumi_platform::download_official_client_version(
+                        &version, &root.join("downloads").join("java"),
+                    ).map_err(|e| e.to_string()));
+                let _ = sender.send(result);
+            })
+            .ok();
+    }
+
+    fn create_profile(&mut self) {
+        match elarumi_core::InstanceProfile::new(self.state.new_name.clone(), self.state.edition) {
+            Ok(profile) => {
+                self.state.profiles.push(profile);
+                self.state.status = match elarumi_storage::save_profiles(&self.state.profiles) {
+                    Ok(()) => "Profile created and saved locally".into(),
+                    Err(e) => format!("Profile created, but save failed: {e}"),
+                };
+                self.state.new_name.clear();
+                self.state.show_create = false;
+            }
+            Err(e) => self.state.status = e.to_string(),
+        }
+    }
+}
+
+impl eframe::App for LauncherApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_background_tasks(ctx);
+        views::sidebar(ctx, &mut self.state);
+
+        egui::TopBottomPanel::top("elarumi_header").show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.heading(self.state.page.title());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(egui::RichText::new("RUST NATIVE · PREVIEW").small().color(theme::accent()));
+                });
+            });
+        });
+
+        egui::CentralPanel::default().show(ctx, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                ui.add_space(14.0);
+                match self.state.page {
+                    Page::Home => views::home(ui, &mut self.state),
+                    Page::Instances => views::instances(ui, &mut self.state, &mut self.create_profile_callback()),
+                    Page::Servers => views::servers(ui),
+                    Page::Mods => views::mods(ui),
+                    Page::Settings => views::settings(ui, &self.state),
+                }
+            });
+        });
+
+        egui::TopBottomPanel::bottom("elarumi_status").show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(&self.state.status).small());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(egui::RichText::new("BEYOND THE GAME").small().color(theme::accent()));
+                });
+            });
+        });
+
+        if self.state.show_create {
+            let mut create = false;
+            egui::Window::new("Create instance")
+                .collapsible(false)
+                .resizable(false)
+                .show(ctx, |ui| {
+                    ui.label("Instance name");
+                    ui.text_edit_singleline(&mut self.state.new_name);
+                    ui.label("Edition");
+                    egui::ComboBox::from_id_salt("edition-picker")
+                        .selected_text(self.state.edition.to_string())
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut self.state.edition, elarumi_core::Edition::Java, "Java");
+                            ui.selectable_value(&mut self.state.edition, elarumi_core::Edition::Bedrock, "Bedrock");
+                        });
+                    ui.add_space(8.0);
+                    ui.label("This creates local organisation metadata only.");
+                    if ui.add_enabled(!self.state.new_name.trim().is_empty(), egui::Button::new("Create instance")).clicked() {
+                        create = true;
+                    }
+                    if ui.button("Cancel").clicked() { self.state.show_create = false; }
+                });
+            if create { self.create_profile(); }
+        }
+    }
+}
+
+// Keep async actions owned by the application state; UI views only signal intent.
+impl LauncherApp {
+    fn create_profile_callback(&mut self) -> impl FnMut() + '_ {
+        move || self.create_profile()
+    }
+}
