@@ -121,15 +121,76 @@ pub(super) fn instances(ui: &mut egui::Ui, state: &mut LauncherState) {
     }
 }
 
-pub(super) fn servers(ui: &mut egui::Ui) {
+pub(super) fn servers(ui: &mut egui::Ui, state: &mut LauncherState) {
     ui.heading("Server library");
-    ui.label("Keep favourite multiplayer destinations in one place.");
+    ui.label("Save Java and Bedrock destinations locally. No server is contacted until you explicitly request a check.");
     ui.add_space(12.0);
     ui.group(|ui| {
-        ui.heading("Coming next");
-        ui.label("Saved server profiles, notes, player counts and optional latency checks.");
-        ui.label("Network probes will be opt-in and will never run against arbitrary hosts without user action.");
+        ui.heading("Add a server");
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Name");
+            ui.text_edit_singleline(&mut state.new_server_name);
+            ui.label("Address");
+            ui.text_edit_singleline(&mut state.new_server_address);
+        });
+        ui.horizontal(|ui| {
+            ui.label("Port");
+            ui.add(egui::TextEdit::singleline(&mut state.new_server_port).desired_width(80.0));
+            egui::ComboBox::from_id_salt("server-edition")
+                .selected_text(state.new_server_edition.to_string())
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut state.new_server_edition, elarumi_core::Edition::Java, "Java");
+                    ui.selectable_value(&mut state.new_server_edition, elarumi_core::Edition::Bedrock, "Bedrock");
+                });
+            let valid_port = state.new_server_port.parse::<u16>().is_ok_and(|p| p > 0);
+            if ui.add_enabled(!state.new_server_name.trim().is_empty() && !state.new_server_address.trim().is_empty() && valid_port, egui::Button::new("Save server")).clicked() {
+                match elarumi_core::ServerProfile::new(
+                    state.new_server_name.clone(),
+                    state.new_server_address.clone(),
+                    state.new_server_port.parse().unwrap_or(25565),
+                    state.new_server_edition,
+                ) {
+                    Ok(server) => {
+                        state.servers.push(server);
+                        state.status = match elarumi_storage::save_servers(&state.servers) {
+                            Ok(()) => "Server saved locally".into(),
+                            Err(error) => format!("Server added, but saving failed: {error}"),
+                        };
+                        state.new_server_name.clear();
+                        state.new_server_address.clear();
+                    }
+                    Err(error) => state.status = error.to_string(),
+                }
+            }
+        });
     });
+
+    ui.add_space(12.0);
+    ui.heading(format!("Saved servers ({})", state.servers.len()));
+    let mut remove_id = None;
+    for server in &state.servers {
+        ui.group(|ui| {
+            ui.horizontal(|ui| {
+                ui.strong(&server.name);
+                ui.label(egui::RichText::new(server.edition.to_string()).color(theme::accent()));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("Remove").clicked() { remove_id = Some(server.id); }
+                });
+            });
+            ui.label(format!("{}:{}", server.address, server.port));
+            if let Some(notes) = &server.notes { ui.label(notes); }
+        });
+    }
+    if let Some(id) = remove_id {
+        state.servers.retain(|server| server.id != id);
+        state.status = match elarumi_storage::save_servers(&state.servers) {
+            Ok(()) => "Server removed".into(),
+            Err(error) => format!("Server removed in memory, but saving failed: {error}"),
+        };
+    }
+    if state.servers.is_empty() {
+        ui.label("No saved servers yet.");
+    }
 }
 
 pub(super) fn mods(ui: &mut egui::Ui) {
