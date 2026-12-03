@@ -456,7 +456,7 @@ fn safe_component(value: &str) -> Result<&str, PlatformError> {
 
 fn safe_relative_path(value: &str) -> Result<PathBuf, PlatformError> {
     let path = Path::new(value);
-    if path.is_empty() || path.is_absolute()
+    if path.as_os_str().is_empty() || path.is_absolute() || value.contains('\\\\')
         || path.components().any(|part| !matches!(part, std::path::Component::Normal(_)))
     {
         return Err(PlatformError::InvalidMetadata("Unsafe library artifact path".into()));
@@ -707,6 +707,33 @@ mod tests {
         let details: VersionDetails = serde_json::from_str(json).unwrap();
         assert_eq!(details.java_version.unwrap().major_version, 21);
         assert_eq!(details.downloads.client.size, 123456);
+    }
+
+    #[test]
+    fn rejects_parent_traversal_library_paths() {
+        assert!(safe_relative_path("../outside.jar").is_err());
+        assert!(safe_relative_path("nested/../../outside.jar").is_err());
+        assert!(safe_relative_path("org/example/library.jar").is_ok());
+    }
+
+    #[test]
+    fn applies_library_os_rules() {
+        let allowed = LibraryEntry {
+            downloads: None,
+            rules: Some(vec![LibraryRule {
+                action: "allow".into(),
+                os: Some(LibraryRuleOs { name: Some(if cfg!(windows) { "windows" } else if cfg!(target_os = "macos") { "osx" } else { "linux" }.into()) }),
+            }]),
+        };
+        let denied = LibraryEntry {
+            downloads: None,
+            rules: Some(vec![LibraryRule {
+                action: "allow".into(),
+                os: Some(LibraryRuleOs { name: Some("unsupported-os".into()) }),
+            }]),
+        };
+        assert!(library_applies_to_current_os(&allowed));
+        assert!(!library_applies_to_current_os(&denied));
     }
 
     #[test]
