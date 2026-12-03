@@ -24,6 +24,7 @@ pub(super) struct LauncherState {
     pub(super) page: Page,
     pub(super) profiles: Vec<InstanceProfile>,
     pub(super) servers: Vec<ServerProfile>,
+    pub(super) selected_instance_id: String,
     pub(super) new_server_name: String,
     pub(super) new_server_address: String,
     pub(super) new_server_port: String,
@@ -93,6 +94,9 @@ impl LauncherState {
         let (server_ping_tx, server_ping_rx) = mpsc::channel();
         let (auth_start_tx, auth_start_rx) = mpsc::channel();
         let (auth_finish_tx, auth_finish_rx) = mpsc::channel();
+        let profiles = elarumi_storage::load_profiles().unwrap_or_default();
+        let selected_instance_id = profiles.iter().find(|profile| profile.edition == Edition::Java)
+            .map(|profile| profile.id.to_string()).unwrap_or_default();
         let auth_account = elarumi_storage::load_account().ok().flatten().and_then(|saved| {
             if saved.provider != "microsoft" { return None; }
             Some(AuthenticatedAccount {
@@ -102,7 +106,7 @@ impl LauncherState {
         });
         Self {
             page: Page::Home,
-            profiles: elarumi_storage::load_profiles().unwrap_or_default(),
+            profiles, selected_instance_id,
             servers: elarumi_storage::load_servers().unwrap_or_default(),
             new_server_name: String::new(), new_server_address: String::new(),
             new_server_port: "25565".into(), new_server_edition: Edition::Java,
