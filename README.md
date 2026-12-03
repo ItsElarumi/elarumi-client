@@ -2,19 +2,18 @@
 
 **Beyond the Game.** A native, Rust-first Minecraft launcher and client ecosystem for Windows, Linux and macOS.
 
-Elarumi Client is being rebuilt around a clean Rust application architecture. The goal is a small native footprint, predictable resource use, secure process isolation, fast startup, and edition-specific adapters. Elarumi-owned software is Rust; Minecraft's own game engines and required Java/Bedrock runtimes remain the game vendor's components.
+Elarumi Client is being rebuilt around a clean Rust application architecture. Elarumi-owned application code is Rust; Minecraft's own game engines and required Java/Bedrock runtimes remain the game vendor's components.
 
 ## Rewrite direction
 
 - Native desktop interface; no Electron, Chromium or embedded web runtime.
 - Rust workspace split into focused crates with explicit interfaces.
-- Java Edition adapter: official metadata, runtime selection, dependency verification, launch planning and process supervision.
-- Bedrock adapter: separate install/content/runtime integration; never pretend Java mod APIs work on Bedrock.
-- Content manager: typed Java mods, resource packs, shaders and Bedrock add-ons.
-- Microsoft identity: official browser/device-code flow only; no password collection.
-- OS credential vault for secrets; no plaintext token files.
+- Java Edition: official metadata, verified dependencies, runtime selection, launch argument resolution and direct process supervision.
+- Bedrock: separate data discovery and content/runtime integration; never pretend Java mod APIs work on Bedrock.
+- Content manager: Modrinth and CurseForge provider clients, compatibility metadata and checksum verification.
+- Microsoft identity: official device-code flow, Xbox Live/XSTS exchange, Minecraft entitlement/profile checks and rotating refresh tokens.
+- Access and refresh credentials stored in the operating system credential vault.
 - No telemetry by default. Network requests occur only for a user-requested feature.
-- SHA-256 release records, signed update metadata, strict archive/path validation.
 - Open-source core; proprietary Elarumi-hosted services remain separate.
 
 ## Workspace
@@ -22,26 +21,41 @@ Elarumi Client is being rebuilt around a clean Rust application architecture. Th
 | Crate | Responsibility |
 |---|---|
 | `elarumi-core` | Shared domain types and validation |
-| `elarumi-launcher` | Native desktop shell, split into app state, theme and independent page views |
+| `elarumi-launcher` | Native desktop shell, app state, theme and page views |
 | `elarumi-runtime` | Direct process supervision; never invokes a shell |
-| `elarumi-mods` | Edition-aware content manifests and safe destination paths |
-| `elarumi-auth` | Authentication boundary and opaque credential-vault handles |
-| `elarumi-platform` | Java/Bedrock platform adapters and official metadata |
-| `elarumi-storage` | OS application-data paths and local persistence |
+| `elarumi-mods` | Modrinth/CurseForge clients, manifests, compatibility and verified downloads |
+| `elarumi-auth` | Microsoft device-code authentication, Xbox/Minecraft token exchange and OS vault |
+| `elarumi-platform` | Java/Bedrock platform adapters, official metadata and server status protocol |
+| `elarumi-storage` | OS application-data paths, profiles, servers, backups and account metadata |
 | `elarumi-security` | Integrity and trust primitives |
 | `elarumi-api` | Boundary to optional Elarumi-hosted services |
 
+## Implemented in the current rebuild
+
+- Native Overview, Instances, Servers, Mods and Settings screens.
+- Local instance and server profiles, metadata export/import helpers and local metadata backups.
+- Java runtime discovery and official Mojang version metadata, client, library, asset, native and logging downloads with integrity checks.
+- Microsoft device-code sign-in, Xbox Live/XSTS exchange, Minecraft ownership/profile checks, token refresh and OS credential storage. Requires an Elarumi-registered Microsoft Entra public-client application ID.
+- Java launch planning wired to the Rust process supervisor. Launch requires a compatible Java runtime, a signed-in Minecraft Java account and a completed official game download.
+- Modrinth search, game-version/loader filtering and verified JAR installation into the selected instance's mods directory.
+- CurseForge API search/download client; users must supply their own API key.
+- Saved Java/Bedrock server entries and explicit Java server status pings.
+- Read-only discovery of known Bedrock data locations.
+
+## Known limitations — not production-ready yet
+
+- Microsoft application registration is not supplied by this repository. Set `ELARUMI_MICROSOFT_CLIENT_ID` or enter the public-client ID in Settings.
+- Java runtimes are detected, not automatically provisioned.
+- Fabric/Quilt/Forge/NeoForge loader installation and modded launch integration are not complete. Modrinth JARs can be staged, but the vanilla launch path does not load them by itself.
+- CurseForge has a provider client but is not yet wired into the native mod UI.
+- Bedrock is currently discovery-only. This project does not yet install, launch or modify the official Bedrock application.
+- Server status ping currently supports Java Edition only; Bedrock/RakNet status is not implemented.
+- No auto-updater, signed release manifest, malware scanning pipeline, crash viewer or hosted Elarumi services are complete.
+- The cross-platform CI run must pass before this code is treated as validated on Windows, Linux and macOS.
+
 ## Performance strategy
 
-Release builds use maximum compiler optimization, thin LTO, one codegen unit and symbol stripping. The UI is native Rust. Heavy network and disk operations must run away from the UI thread, use bounded concurrency, stream large files, and avoid repeated hashing of already verified immutable artifacts. Startup should load local state first and defer network work until requested.
-
-We will measure cold startup, idle memory, instance switching, metadata refresh and install throughput on Windows, Linux and macOS before claiming performance wins. Rust alone does not guarantee a faster game; the benchmark target is Elarumi's launcher and services.
-
-## Current status
-
-The v2 rewrite now has a modular native UI shell (thin entry point, isolated application state, shared theme and separate Overview/Instances/Servers/Mods/Settings views), an optimized release profile, direct process-supervision primitives, typed edition-aware content manifests, safe relative-path validation, and an authentication boundary that does not expose secrets. The Java metadata/install adapter remains a transitional foundation while the new service boundaries are completed.
-
-This is not yet a playable or production-ready launcher. The game process supervisor is not yet wired to a complete authenticated Java launch flow. Microsoft OAuth, OS keychain integration, Bedrock integration, mod-provider clients, signed updates and full native UI rewrite remain in progress.
+Release builds use maximum compiler optimization, thin LTO, one codegen unit and symbol stripping. Heavy network and disk operations run away from the UI thread; provider downloads have size limits and checksum verification. We will measure cold startup, idle memory, instance switching, metadata refresh and install throughput on Windows, Linux and macOS before claiming performance wins. Rust alone does not guarantee a faster game; the benchmark target is Elarumi's launcher and services.
 
 ## Build
 
