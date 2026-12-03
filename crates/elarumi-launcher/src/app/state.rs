@@ -1,5 +1,6 @@
 use std::{collections::HashMap, sync::mpsc::{self, Receiver, Sender}};
 use elarumi_mods::ModrinthProject;
+use elarumi_auth::{AuthenticatedAccount, DeviceCode};
 
 use elarumi_core::{Edition, InstanceProfile, ServerProfile};
 use elarumi_platform::{BedrockDataLocation, GameVersion, JavaInstallation, JavaServerStatus, VersionInstallResult, VersionManifest};
@@ -54,6 +55,16 @@ pub(super) struct LauncherState {
     pub(super) mod_search_loading: bool,
     pub(super) mod_search_results: Vec<ModrinthProject>,
     pub(super) request_mod_search: bool,
+    pub(super) microsoft_client_id: String,
+    pub(super) auth_start_tx: Sender<Result<DeviceCode, String>>,
+    pub(super) auth_start_rx: Receiver<Result<DeviceCode, String>>,
+    pub(super) auth_finish_tx: Sender<Result<AuthenticatedAccount, String>>,
+    pub(super) auth_finish_rx: Receiver<Result<AuthenticatedAccount, String>>,
+    pub(super) device_code: Option<DeviceCode>,
+    pub(super) auth_account: Option<AuthenticatedAccount>,
+    pub(super) auth_loading: bool,
+    pub(super) request_auth_start: bool,
+    pub(super) request_auth_finish: bool,
     pub(super) status: String,
 }
 
@@ -63,6 +74,8 @@ impl LauncherState {
         let (install_tx, install_rx) = mpsc::channel();
         let (mod_search_tx, mod_search_rx) = mpsc::channel();
         let (server_ping_tx, server_ping_rx) = mpsc::channel();
+        let (auth_start_tx, auth_start_rx) = mpsc::channel();
+        let (auth_finish_tx, auth_finish_rx) = mpsc::channel();
         Self {
             page: Page::Home,
             profiles: elarumi_storage::load_profiles().unwrap_or_default(),
@@ -79,6 +92,10 @@ impl LauncherState {
             request_manifest: false, request_install: false, request_java_scan: false,
             mod_search_query: String::new(), mod_search_tx, mod_search_rx,
             mod_search_loading: false, mod_search_results: Vec::new(), request_mod_search: false,
+            microsoft_client_id: std::env::var("ELARUMI_MICROSOFT_CLIENT_ID").unwrap_or_default(),
+            auth_start_tx, auth_start_rx, auth_finish_tx, auth_finish_rx,
+            device_code: None, auth_account: None, auth_loading: false,
+            request_auth_start: false, request_auth_finish: false,
             status: "Ready · local-first mode".into(),
         }
     }
