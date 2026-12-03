@@ -11,16 +11,18 @@ permissions:
 
 jobs:
   check:
-    name: Format, lint and test
-    runs-on: ubuntu-latest
+    name: Check (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      # Format in the runner before static analysis so the build is not blocked
-      # by the initial scaffold's compact formatting.
       - name: Format Rust workspace
         run: cargo fmt --all
       - name: Clippy
