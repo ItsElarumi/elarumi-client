@@ -235,8 +235,35 @@ pub(super) fn mods(ui: &mut egui::Ui, state: &mut LauncherState) {
     });
 }
 
-pub(super) fn settings(ui: &mut egui::Ui, state: &LauncherState) {
+pub(super) fn settings(ui: &mut egui::Ui, state: &mut LauncherState) {
     ui.heading("Preferences");
+    ui.group(|ui| {
+        ui.heading("Microsoft account");
+        if let Some(account) = &state.auth_account {
+            ui.label(format!("Signed in as {}", account.identity.display_name));
+            ui.label(format!("Xbox/Minecraft profile ID: {}", account.identity.uuid));
+            if ui.button("Sign out and remove saved credentials").clicked() {
+                state.request_auth_logout = true;
+            }
+        } else {
+            ui.label("Sign in through Microsoft's official device-code page. Elarumi Client never asks for your Microsoft password.");
+            ui.label("Microsoft Entra public-client application ID");
+            ui.text_edit_singleline(&mut state.microsoft_client_id);
+            if ui.add_enabled(!state.auth_loading && !state.microsoft_client_id.trim().is_empty(), egui::Button::new("Start Microsoft sign-in")).clicked() {
+                state.request_auth_start = true;
+            }
+            if let Some(device) = &state.device_code {
+                ui.separator();
+                ui.label(&device.message);
+                ui.strong(egui::RichText::new(&device.user_code).size(26.0).color(theme::accent()));
+                ui.hyperlink_to("Open Microsoft's verification page", &device.verification_uri);
+                if ui.add_enabled(!state.auth_loading, egui::Button::new("I've completed sign-in · verify account")).clicked() {
+                    state.request_auth_finish = true;
+                }
+            }
+            if state.auth_loading { ui.label("Waiting for Microsoft authentication…"); }
+        }
+    });
     ui.group(|ui| {
         ui.heading("Privacy");
         ui.label("Telemetry: disabled");
