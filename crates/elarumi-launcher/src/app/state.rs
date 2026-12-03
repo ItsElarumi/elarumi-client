@@ -1,4 +1,5 @@
 use std::sync::mpsc::{self, Receiver, Sender};
+use elarumi_mods::ModrinthProject;
 
 use elarumi_core::{Edition, InstanceProfile, ServerProfile};
 use elarumi_platform::{GameVersion, JavaInstallation, VersionInstallResult, VersionManifest};
@@ -42,6 +43,12 @@ pub(super) struct LauncherState {
     pub(super) request_manifest: bool,
     pub(super) request_install: bool,
     pub(super) request_java_scan: bool,
+    pub(super) mod_search_query: String,
+    pub(super) mod_search_tx: Sender<Result<Vec<ModrinthProject>, String>>,
+    pub(super) mod_search_rx: Receiver<Result<Vec<ModrinthProject>, String>>,
+    pub(super) mod_search_loading: bool,
+    pub(super) mod_search_results: Vec<ModrinthProject>,
+    pub(super) request_mod_search: bool,
     pub(super) status: String,
 }
 
@@ -49,6 +56,7 @@ impl LauncherState {
     pub(super) fn new() -> Self {
         let (manifest_tx, manifest_rx) = mpsc::channel();
         let (install_tx, install_rx) = mpsc::channel();
+        let (mod_search_tx, mod_search_rx) = mpsc::channel();
         Self {
             page: Page::Home,
             profiles: elarumi_storage::load_profiles().unwrap_or_default(),
@@ -61,6 +69,8 @@ impl LauncherState {
             install_tx, install_rx, install_loading: false, install_result: None,
             new_name: String::new(), edition: Edition::Java, show_create: false,
             request_manifest: false, request_install: false, request_java_scan: false,
+            mod_search_query: String::new(), mod_search_tx, mod_search_rx,
+            mod_search_loading: false, mod_search_results: Vec::new(), request_mod_search: false,
             status: "Ready · local-first mode".into(),
         }
     }
