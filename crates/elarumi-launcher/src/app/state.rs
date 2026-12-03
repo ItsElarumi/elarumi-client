@@ -1,5 +1,5 @@
 use std::{collections::HashMap, sync::mpsc::{self, Receiver, Sender}};
-use elarumi_mods::ModrinthProject;
+use elarumi_mods::{InstalledContent, ModrinthProject, ModrinthVersion};
 use elarumi_auth::{AccountIdentity, AuthenticatedAccount, CredentialHandle, DeviceCode, IdentityProvider};
 
 use elarumi_core::{Edition, InstanceProfile, ServerProfile};
@@ -56,6 +56,19 @@ pub(super) struct LauncherState {
     pub(super) mod_search_loading: bool,
     pub(super) mod_search_results: Vec<ModrinthProject>,
     pub(super) request_mod_search: bool,
+    pub(super) mod_game_version: String,
+    pub(super) mod_loader: String,
+    pub(super) mod_version_project: Option<(String, String)>,
+    pub(super) mod_versions_tx: Sender<Result<Vec<ModrinthVersion>, String>>,
+    pub(super) mod_versions_rx: Receiver<Result<Vec<ModrinthVersion>, String>>,
+    pub(super) mod_versions: Vec<ModrinthVersion>,
+    pub(super) mod_versions_loading: bool,
+    pub(super) request_mod_versions: Option<String>,
+    pub(super) mod_install_tx: Sender<Result<InstalledContent, String>>,
+    pub(super) mod_install_rx: Receiver<Result<InstalledContent, String>>,
+    pub(super) mod_install_request: Option<ModrinthVersion>,
+    pub(super) mod_install_loading: bool,
+    pub(super) installed_mods: Vec<InstalledContent>,
     pub(super) microsoft_client_id: String,
     pub(super) auth_start_tx: Sender<Result<DeviceCode, String>>,
     pub(super) auth_start_rx: Receiver<Result<DeviceCode, String>>,
@@ -75,6 +88,8 @@ impl LauncherState {
         let (manifest_tx, manifest_rx) = mpsc::channel();
         let (install_tx, install_rx) = mpsc::channel();
         let (mod_search_tx, mod_search_rx) = mpsc::channel();
+        let (mod_versions_tx, mod_versions_rx) = mpsc::channel();
+        let (mod_install_tx, mod_install_rx) = mpsc::channel();
         let (server_ping_tx, server_ping_rx) = mpsc::channel();
         let (auth_start_tx, auth_start_rx) = mpsc::channel();
         let (auth_finish_tx, auth_finish_rx) = mpsc::channel();
@@ -101,6 +116,9 @@ impl LauncherState {
             request_manifest: false, request_install: false, request_launch: false, request_java_scan: false,
             mod_search_query: String::new(), mod_search_tx, mod_search_rx,
             mod_search_loading: false, mod_search_results: Vec::new(), request_mod_search: false,
+            mod_game_version: "1.21.11".into(), mod_loader: "fabric".into(), mod_version_project: None,
+            mod_versions_tx, mod_versions_rx, mod_versions: Vec::new(), mod_versions_loading: false, request_mod_versions: None,
+            mod_install_tx, mod_install_rx, mod_install_request: None, mod_install_loading: false, installed_mods: Vec::new(),
             microsoft_client_id: std::env::var("ELARUMI_MICROSOFT_CLIENT_ID").unwrap_or_default(),
             auth_start_tx, auth_start_rx, auth_finish_tx, auth_finish_rx,
             device_code: None, auth_account, auth_loading: false,
