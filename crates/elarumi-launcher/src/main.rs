@@ -214,7 +214,7 @@ impl LauncherApp {
 
                 ui.add_space(20.0);
                 ui.heading("Official Minecraft Java versions");
-                ui.label("Fetches version metadata from Mojang; it does not download game files.");
+                Fetches Mojang metadata and can install the official client JAR after checksum verification.
 
                 let check_versions = ui
                     .add_enabled(!self.manifest_loading, egui::Button::new("Check latest versions"))
