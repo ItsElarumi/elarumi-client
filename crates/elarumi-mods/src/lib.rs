@@ -104,6 +104,8 @@ impl ModrinthClient {
         if let Some(parent) = destination.parent() { std::fs::create_dir_all(parent)?; }
         let temporary = destination.with_extension("download.tmp");
         std::fs::write(&temporary, &bytes)?;
+        #[cfg(windows)]
+        if destination.exists() { std::fs::remove_file(destination)?; }
         std::fs::rename(temporary, destination)?;
         Ok(digest)
     }
