@@ -75,39 +75,6 @@ impl LauncherApp {
         }
     }
 
-    fn start_manifest_fetch(&mut self) {
-        if self.state.manifest_loading { return; }
-        self.state.manifest_loading = true;
-        let sender = self.state.manifest_tx.clone();
-        std::thread::Builder::new()
-            .name("elarumi-metadata".into())
-            .spawn(move || {
-                let result = elarumi_platform::fetch_java_version_manifest()
-                    .map_err(|e| e.to_string());
-                let _ = sender.send(result);
-            })
-            .ok();
-    }
-
-    fn start_install(&mut self) {
-        let Some(version) = self.state.latest_release.clone() else { return; };
-        if self.state.install_loading { return; }
-        self.state.install_loading = true;
-        self.state.install_result = None;
-        let sender = self.state.install_tx.clone();
-        std::thread::Builder::new()
-            .name("elarumi-install".into())
-            .spawn(move || {
-                let result = elarumi_storage::data_dir()
-                    .map_err(|e| e.to_string())
-                    .and_then(|root| elarumi_platform::download_official_client_version(
-                        &version, &root.join("downloads").join("java"),
-                    ).map_err(|e| e.to_string()));
-                let _ = sender.send(result);
-            })
-            .ok();
-    }
-
     fn create_profile(&mut self) {
         match elarumi_core::InstanceProfile::new(self.state.new_name.clone(), self.state.edition) {
             Ok(profile) => {
@@ -143,7 +110,7 @@ impl eframe::App for LauncherApp {
                 ui.add_space(14.0);
                 match self.state.page {
                     Page::Home => views::home(ui, &mut self.state),
-                    Page::Instances => views::instances(ui, &mut self.state, &mut self.create_profile_callback()),
+                    Page::Instances => views::instances(ui, &mut self.state),
                     Page::Servers => views::servers(ui),
                     Page::Mods => views::mods(ui),
                     Page::Settings => views::settings(ui, &self.state),
@@ -187,9 +154,3 @@ impl eframe::App for LauncherApp {
     }
 }
 
-// Keep async actions owned by the application state; UI views only signal intent.
-impl LauncherApp {
-    fn create_profile_callback(&mut self) -> impl FnMut() + '_ {
-        move || self.create_profile()
-    }
-}
