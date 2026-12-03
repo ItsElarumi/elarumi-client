@@ -99,3 +99,66 @@ impl ModrinthClient {
         Ok(digest)
     }
 }
+
+
+/// CurseForge is supported only when the user supplies their own API key.
+/// Keys are kept in memory by this client and are never written to logs.
+pub struct CurseForgeClient { http: Client, api_key: String }
+#[derive(Debug, Clone, Deserialize)]
+pub struct CurseForgeSearchResponse { pub data: Vec<CurseForgeMod>, pub pagination: CurseForgePagination }
+#[derive(Debug, Clone, Deserialize)]
+pub struct CurseForgePagination { pub index: u32, pub page_size: u32, pub result_count: u32, pub total_count: u32 }
+#[derive(Debug, Clone, Deserialize)]
+pub struct CurseForgeMod {
+    pub id: u64,
+    pub name: String,
+    pub slug: String,
+    pub summary: String,
+    pub download_count: f64,
+    pub website_url: String,
+    pub latest_files: Vec<CurseForgeFile>,
+}
+#[derive(Debug, Clone, Deserialize)]
+pub struct CurseForgeFile {
+    pub id: u64,
+    pub file_name: String,
+    pub download_url: Option<String>,
+    pub file_length: u64,
+    pub game_versions: Vec<String>,
+    pub hashes: Vec<CurseForgeHash>,
+}
+#[derive(Debug, Clone, Deserialize)]
+pub struct CurseForgeHash { pub value: String, pub algo: u32 }
+
+impl CurseForgeClient {
+    pub fn new(api_key: String, user_agent: &str) -> Result<Self, ContentError> {
+        if api_key.trim().is_empty() { return Err(ContentError::InvalidResponse("CurseForge API key is required".into())); }
+        let http = Client::builder().user_agent(user_agent).timeout(std::time::Duration::from_secs(30)).build()?;
+        Ok(Self { http, api_key })
+    }
+
+    pub fn search_minecraft(&self, query: &str, game_version: Option<&str>, page_size: u8) -> Result<CurseForgeSearchResponse, ContentError> {
+        let mut request = self.http.get("https://api.curseforge.com/v1/mods/search")
+            .header("x-api-key", &self.api_key)
+            .query(&[("gameId", "432"), ("searchFilter", query), ("pageSize", &page_size.clamp(1, 50).to_string())]);
+        if let Some(version) = game_version { request = request.query(&[("gameVersion", version)]); }
+        Ok(request.send()?.error_for_status()?.json()?)
+    }
+
+    pub fn download_file(&self, file: &CurseForgeFile, destination: &Path) -> Result<String, ContentError> {
+        let url = file.download_url.as_deref().ok_or_else(|| ContentError::InvalidResponse("provider did not supply a downloadable file URL".into()))?;
+        if !url.starts_with("https://") { return Err(ContentError::InvalidResponse("download URL must use HTTPS".into())); }
+        let bytes = self.http.get(url).header("x-api-key", &self.api_key).send()?.error_for_status()?.bytes()?;
+        if bytes.len() as u64 != file.file_length { return Err(ContentError::InvalidResponse("download size mismatch".into())); }
+        if let Some(hash) = file.hashes.iter().find(|h| h.algo == 1) {
+            let actual = format!("{:x}", sha1::Sha1::digest(&bytes));
+            if !actual.eq_ignore_ascii_case(&hash.value) { return Err(ContentError::HashMismatch); }
+        }
+        let digest = format!("{:x}", Sha256::digest(&bytes));
+        if let Some(parent) = destination.parent() { std::fs::create_dir_all(parent)?; }
+        let temporary = destination.with_extension("download.tmp");
+        std::fs::write(&temporary, &bytes)?;
+        std::fs::rename(temporary, destination)?;
+        Ok(digest)
+    }
+}
