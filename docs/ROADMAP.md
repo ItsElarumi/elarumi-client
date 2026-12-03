@@ -13,7 +13,9 @@
 - [ ] Discover existing Minecraft game installations.
 - [ ] Instance cloning, import/export and backups.
 - [x] Parse official Mojang Java Edition version manifest metadata.
-- [ ] Validate version-specific runtime requirements and launch configuration.
+- [x] Fetch and verify version-specific Mojang metadata and Java runtime requirements.
+- [x] Download the official client JAR with published size/SHA-1 validation and local SHA-256 recording.
+- [ ] Resolve libraries/assets and validate runtime requirements for launch.
 - [ ] Safe process supervision and log capture.
 - [ ] Bedrock Windows discovery through documented mechanisms.
 
