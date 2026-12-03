@@ -1,8 +1,8 @@
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::{collections::HashMap, sync::mpsc::{self, Receiver, Sender}};
 use elarumi_mods::ModrinthProject;
 
 use elarumi_core::{Edition, InstanceProfile, ServerProfile};
-use elarumi_platform::{GameVersion, JavaInstallation, VersionInstallResult, VersionManifest};
+use elarumi_platform::{BedrockDataLocation, GameVersion, JavaInstallation, JavaServerStatus, VersionInstallResult, VersionManifest};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Page { Home, Instances, Servers, Mods, Settings }
@@ -28,6 +28,11 @@ pub(super) struct LauncherState {
     pub(super) new_server_port: String,
     pub(super) new_server_edition: Edition,
     pub(super) java_installations: Vec<JavaInstallation>,
+    pub(super) bedrock_locations: Vec<BedrockDataLocation>,
+    pub(super) server_ping_tx: Sender<(uuid::Uuid, Result<JavaServerStatus, String>)>,
+    pub(super) server_ping_rx: Receiver<(uuid::Uuid, Result<JavaServerStatus, String>)>,
+    pub(super) server_ping_requests: Vec<(uuid::Uuid, String, u16)>,
+    pub(super) server_status_text: HashMap<uuid::Uuid, String>,
     pub(super) manifest_tx: Sender<Result<VersionManifest, String>>,
     pub(super) manifest_rx: Receiver<Result<VersionManifest, String>>,
     pub(super) manifest_loading: bool,
@@ -57,6 +62,7 @@ impl LauncherState {
         let (manifest_tx, manifest_rx) = mpsc::channel();
         let (install_tx, install_rx) = mpsc::channel();
         let (mod_search_tx, mod_search_rx) = mpsc::channel();
+        let (server_ping_tx, server_ping_rx) = mpsc::channel();
         Self {
             page: Page::Home,
             profiles: elarumi_storage::load_profiles().unwrap_or_default(),
@@ -64,6 +70,8 @@ impl LauncherState {
             new_server_name: String::new(), new_server_address: String::new(),
             new_server_port: "25565".into(), new_server_edition: Edition::Java,
             java_installations: elarumi_platform::discover_java_installations(),
+            bedrock_locations: elarumi_platform::discover_bedrock_data_locations(),
+            server_ping_tx, server_ping_rx, server_ping_requests: Vec::new(), server_status_text: HashMap::new(),
             manifest_tx, manifest_rx, manifest_loading: false,
             latest_versions: None, latest_release: None,
             install_tx, install_rx, install_loading: false, install_result: None,
