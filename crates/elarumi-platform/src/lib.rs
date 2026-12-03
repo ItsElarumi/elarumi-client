@@ -456,7 +456,7 @@ fn safe_component(value: &str) -> Result<&str, PlatformError> {
 
 fn safe_relative_path(value: &str) -> Result<PathBuf, PlatformError> {
     let path = Path::new(value);
-    if path.as_os_str().is_empty() || path.is_absolute() || value.contains('\\\\')
+    if path.as_os_str().is_empty() || path.is_absolute() || value.contains(char::from(92))
         || path.components().any(|part| !matches!(part, std::path::Component::Normal(_)))
     {
         return Err(PlatformError::InvalidMetadata("Unsafe library artifact path".into()));
