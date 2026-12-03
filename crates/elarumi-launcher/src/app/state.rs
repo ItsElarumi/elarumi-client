@@ -30,6 +30,9 @@ pub(super) struct LauncherState {
     pub(super) new_server_port: String,
     pub(super) new_server_edition: Edition,
     pub(super) java_installations: Vec<JavaInstallation>,
+    pub(super) java_scan_tx: Sender<Result<Vec<JavaInstallation>, String>>,
+    pub(super) java_scan_rx: Receiver<Result<Vec<JavaInstallation>, String>>,
+    pub(super) java_scan_loading: bool,
     pub(super) bedrock_locations: Vec<BedrockDataLocation>,
     pub(super) server_ping_tx: Sender<(String, Result<JavaServerStatus, String>)>,
     pub(super) server_ping_rx: Receiver<(String, Result<JavaServerStatus, String>)>,
@@ -51,6 +54,9 @@ pub(super) struct LauncherState {
     pub(super) request_manifest: bool,
     pub(super) request_install: bool,
     pub(super) request_launch: bool,
+    pub(super) launch_tx: Sender<Result<elarumi_runtime::GameProcess, String>>,
+    pub(super) launch_rx: Receiver<Result<elarumi_runtime::GameProcess, String>>,
+    pub(super) launch_loading: bool,
     pub(super) request_java_scan: bool,
     pub(super) mod_search_query: String,
     pub(super) mod_search_tx: Sender<Result<Vec<ModrinthProject>, String>>,
@@ -93,6 +99,8 @@ impl LauncherState {
         let (mod_versions_tx, mod_versions_rx) = mpsc::channel();
         let (mod_install_tx, mod_install_rx) = mpsc::channel();
         let (server_ping_tx, server_ping_rx) = mpsc::channel();
+        let (java_scan_tx, java_scan_rx) = mpsc::channel();
+        let (launch_tx, launch_rx) = mpsc::channel();
         let (auth_start_tx, auth_start_rx) = mpsc::channel();
         let (auth_finish_tx, auth_finish_rx) = mpsc::channel();
         let profiles = elarumi_storage::load_profiles().unwrap_or_default();
@@ -111,14 +119,14 @@ impl LauncherState {
             servers: elarumi_storage::load_servers().unwrap_or_default(),
             new_server_name: String::new(), new_server_address: String::new(),
             new_server_port: "25565".into(), new_server_edition: Edition::Java,
-            java_installations: elarumi_platform::discover_java_installations(),
+            java_installations: Vec::new(), java_scan_tx, java_scan_rx, java_scan_loading: false,
             bedrock_locations: elarumi_platform::discover_bedrock_data_locations(),
             server_ping_tx, server_ping_rx, server_ping_requests: Vec::new(), server_pings_inflight: 0, server_status_text: HashMap::new(),
             manifest_tx, manifest_rx, manifest_loading: false,
             latest_versions: None, latest_release: None,
             install_tx, install_rx, install_loading: false, install_result: None,
             new_name: String::new(), edition: Edition::Java, show_create: false,
-            request_manifest: false, request_install: false, request_launch: false, request_java_scan: false,
+            request_manifest: false, request_install: false, request_launch: false, request_java_scan: true,
             mod_search_query: String::new(), mod_search_tx, mod_search_rx,
             mod_search_loading: false, mod_search_results: Vec::new(), request_mod_search: false,
             mod_game_version: String::new(), mod_loader: "fabric".into(), mod_version_project: None,
@@ -128,6 +136,7 @@ impl LauncherState {
             auth_start_tx, auth_start_rx, auth_finish_tx, auth_finish_rx,
             device_code: None, auth_account, auth_loading: false,
             request_auth_start: false, request_auth_finish: false, request_auth_logout: false,
+            launch_tx, launch_rx, launch_loading: false,
             status: "Ready · local-first mode".into(),
         }
     }
