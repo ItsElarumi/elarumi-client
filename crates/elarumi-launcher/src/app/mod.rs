@@ -74,6 +74,57 @@ impl LauncherApp {
         }
     }
 
+    fn dispatch_commands(&mut self) {
+        if self.state.request_manifest {
+            self.state.request_manifest = false;
+            if !self.state.manifest_loading {
+                self.state.manifest_loading = true;
+                let sender = self.state.manifest_tx.clone();
+                let _ = std::thread::Builder::new()
+                    .name("elarumi-version-index".into())
+                    .spawn(move || {
+                        let result = elarumi_platform::fetch_java_version_manifest()
+                            .map_err(|error| error.to_string());
+                        let _ = sender.send(result);
+                    });
+            }
+        }
+
+        if self.state.request_install {
+            self.state.request_install = false;
+            if let Some(version) = self.state.latest_release.clone() {
+                if !self.state.install_loading {
+                    self.state.install_loading = true;
+                    self.state.install_result = None;
+                    let sender = self.state.install_tx.clone();
+                    let _ = std::thread::Builder::new()
+                        .name("elarumi-java-install".into())
+                        .spawn(move || {
+                            let result = elarumi_storage::data_dir()
+                                .map_err(|error| error.to_string())
+                                .and_then(|root| {
+                                    elarumi_platform::download_official_client_version(
+                                        &version,
+                                        &root.join("downloads").join("java"),
+                                    )
+                                    .map_err(|error| error.to_string())
+                                });
+                            let _ = sender.send(result);
+                        });
+                }
+            }
+        }
+
+        if self.state.request_java_scan {
+            self.state.request_java_scan = false;
+            self.state.java_installations = elarumi_platform::discover_java_installations();
+            self.state.status = format!(
+                "Detected {} Java runtime(s)",
+                self.state.java_installations.len()
+            );
+        }
+    }
+
     fn create_profile(&mut self) {
         match elarumi_core::InstanceProfile::new(self.state.new_name.clone(), self.state.edition) {
             Ok(profile) => {
@@ -116,6 +167,8 @@ impl eframe::App for LauncherApp {
                 }
             });
         });
+
+        self.dispatch_commands();
 
         egui::TopBottomPanel::bottom("elarumi_status").show(ctx, |ui| {
             ui.horizontal(|ui| {
