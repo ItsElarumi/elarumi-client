@@ -4,7 +4,6 @@ use std::{
     env,
     path::{Path, PathBuf},
     process::Command,
-    time::Duration,
 };
 use elarumi_core::Edition;
 use thiserror::Error;
@@ -91,7 +90,7 @@ fn java_executable(home: &Path) -> PathBuf {
 fn common_java_paths() -> Vec<PathBuf> {
     let mut paths = Vec::new();
     if cfg!(windows) {
-        for root in [r"C:\\Program Files\\Java", r"C:\\Program Files\\Eclipse Adoptium", r"C:\\Program Files\\Microsoft"] {
+        for root in [r"C:\Program Files\Java", r"C:\Program Files\Eclipse Adoptium", r"C:\Program Files\Microsoft"] {
             if let Ok(entries) = std::fs::read_dir(root) {
                 paths.extend(entries.flatten().map(|entry| java_executable(&entry.path())));
             }
