@@ -268,7 +268,8 @@ impl LauncherApp {
             let game_root = root.join("downloads").join("java");
             let working_directory = root.join("instances").join("default");
             std::fs::create_dir_all(&working_directory)?;
-            let token = elarumi_auth::load_minecraft_token(&account.credential)?;
+            let auth_config = elarumi_auth::AuthConfig { microsoft_client_id: self.state.microsoft_client_id.clone(), poll_timeout: Duration::from_secs(30) };
+            let token = elarumi_auth::refresh_minecraft_token(&auth_config, &account.credential)?;
             let mut variables = elarumi_platform::LaunchVariables::default();
             let values = [
                 ("auth_player_name", account.identity.display_name.clone()),
