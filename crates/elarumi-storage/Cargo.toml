@@ -8,4 +8,5 @@ chrono.workspace = true
 anyhow.workspace = true
 directories.workspace = true
 elarumi-core = { path = "../elarumi-core" }
+serde.workspace = true
 serde_json.workspace = true
