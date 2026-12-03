@@ -66,3 +66,33 @@ pub fn backup_metadata() -> Result<PathBuf> {
     }
     Ok(backup)
 }
+
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct StoredAccount {
+    pub provider: String,
+    pub subject: String,
+    pub display_name: String,
+    pub uuid: String,
+    pub credential_id: String,
+}
+fn account_path() -> Result<PathBuf> { Ok(data_dir()?.join("account.json")) }
+pub fn load_account() -> Result<Option<StoredAccount>> {
+    let path = account_path()?;
+    if !path.exists() { return Ok(None); }
+    let bytes = fs::read(path)?;
+    Ok(Some(serde_json::from_slice(&bytes).context("Parsing saved account metadata")?))
+}
+pub fn save_account(account: &StoredAccount) -> Result<()> {
+    let path = account_path()?;
+    let temporary = path.with_extension("json.tmp");
+    fs::write(&temporary, serde_json::to_vec_pretty(account)?)?;
+    if path.exists() { fs::remove_file(&path)?; }
+    fs::rename(temporary, path)?;
+    Ok(())
+}
+pub fn remove_account() -> Result<()> {
+    let path = account_path()?;
+    if path.exists() { fs::remove_file(path)?; }
+    Ok(())
+}
