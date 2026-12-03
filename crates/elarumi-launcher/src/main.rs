@@ -272,7 +272,7 @@ impl LauncherApp {
                             .unwrap_or_else(|| "version not specified".into())
                     ));
                     ui.label(format!("SHA-256: {}", result.download.sha256));
-                    ui.label(format!("Libraries: {} · Assets: {} · Dependency bytes: {}", result.dependencies.libraries_downloaded, result.dependencies.assets_downloaded, result.dependencies.bytes_downloaded));
+                    ui.label(format!("Libraries: {} · Native sets: {} · Assets: {} · Dependency bytes: {}", result.dependencies.libraries_downloaded, result.dependencies.native_libraries_downloaded, result.dependencies.assets_downloaded, result.dependencies.bytes_downloaded));
                     ui.label(result.download.path.display().to_string());
                 }
 
