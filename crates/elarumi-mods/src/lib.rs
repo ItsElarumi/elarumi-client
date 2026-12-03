@@ -105,10 +105,13 @@ impl ModrinthClient {
 /// Keys are kept in memory by this client and are never written to logs.
 pub struct CurseForgeClient { http: Client, api_key: String }
 #[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CurseForgeSearchResponse { pub data: Vec<CurseForgeMod>, pub pagination: CurseForgePagination }
 #[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CurseForgePagination { pub index: u32, pub page_size: u32, pub result_count: u32, pub total_count: u32 }
 #[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CurseForgeMod {
     pub id: u64,
     pub name: String,
@@ -119,6 +122,7 @@ pub struct CurseForgeMod {
     pub latest_files: Vec<CurseForgeFile>,
 }
 #[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CurseForgeFile {
     pub id: u64,
     pub file_name: String,
@@ -128,6 +132,7 @@ pub struct CurseForgeFile {
     pub hashes: Vec<CurseForgeHash>,
 }
 #[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CurseForgeHash { pub value: String, pub algo: u32 }
 
 impl CurseForgeClient {
