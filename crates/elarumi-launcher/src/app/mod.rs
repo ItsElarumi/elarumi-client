@@ -98,6 +98,7 @@ impl LauncherApp {
                         subject: account.identity.subject.clone(),
                         display_name: account.identity.display_name.clone(),
                         uuid: account.identity.uuid.clone(),
+                        xuid: account.identity.xuid.clone(),
                         credential_id: account.credential.vault_id().to_owned(),
                     };
                     let persistence = elarumi_storage::save_account(&saved);
@@ -277,7 +278,7 @@ impl LauncherApp {
                 ("user_type", "msa".into()),
                 ("user_properties", "{}".into()),
                 ("clientid", self.state.microsoft_client_id.clone()),
-                ("auth_xuid", String::new()),
+                ("auth_xuid", account.identity.xuid.clone().unwrap_or_default()),
                 ("version_name", installed.details.id.clone()),
                 ("version_type", installed.details.kind.clone()),
                 ("game_directory", working_directory.to_string_lossy().into_owned()),
