@@ -25,6 +25,12 @@ pub enum PlatformError {
     NotImplemented(Edition),
     #[error("Could not retrieve official Minecraft version metadata: {0}")]
     MetadataRequest(#[from] reqwest::Error),
+    #[error("Downloaded file failed integrity verification: {0}")]
+    Integrity(String),
+    #[error("Official metadata is invalid: {0}")]
+    InvalidMetadata(String),
+    #[error("Local file operation failed: {0}")]
+    Io(#[from] std::io::Error),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,10 +77,7 @@ pub struct GameVersion {
 /// The fixed endpoint prevents callers from redirecting this client to an
 /// arbitrary metadata host. No game files are downloaded by this function.
 pub fn fetch_java_version_manifest() -> Result<VersionManifest, PlatformError> {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .user_agent(concat!("ElarumiClient/", env!("CARGO_PKG_VERSION")))
-        .build()?;
+    let client = metadata_http_client()?;
     let manifest = client
         .get(JAVA_VERSION_MANIFEST_URL)
         .send()?
@@ -90,6 +93,186 @@ pub fn supports(edition: Edition, capability: Capability) -> bool {
         (Edition::Bedrock, Capability::InstallCommunityContent) => false,
         (_, Capability::LaunchGame | Capability::ServerAdministration) => false,
     }
+}
+
+
+/// Metadata for one official Java Edition version.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct VersionDetails {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(rename = "releaseTime")]
+    pub release_time: String,
+    #[serde(rename = "mainClass")]
+    pub main_class: String,
+    #[serde(rename = "javaVersion")]
+    pub java_version: Option<JavaRequirement>,
+    pub downloads: VersionDownloads,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct JavaRequirement {
+    pub component: String,
+    #[serde(rename = "majorVersion")]
+    pub major_version: u32,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct VersionDownloads {
+    pub client: DownloadArtifact,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct DownloadArtifact {
+    pub sha1: String,
+    pub size: u64,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedDownload {
+    pub path: PathBuf,
+    pub size: u64,
+    pub sha1: String,
+    pub sha256: String,
+}
+
+/// Retrieve and verify a version JSON document against the SHA-1 published in
+/// the official version manifest. Metadata URLs are restricted to Mojang hosts.
+pub fn fetch_java_version_details(
+    version: &GameVersion,
+) -> Result<VersionDetails, PlatformError> {
+    validate_mojang_url(&version.url, &["piston-meta.mojang.com", "launchermeta.mojang.com"])?;
+    let client = metadata_http_client()?;
+    let bytes = client.get(&version.url).send()?.error_for_status()?.bytes()?;
+    let actual_sha1 = format!("{:x}", sha1::Sha1::digest(&bytes));
+    if !actual_sha1.eq_ignore_ascii_case(&version.sha1) {
+        return Err(PlatformError::Integrity(format!(
+            "Version metadata SHA-1 mismatch for {}",
+            version.id
+        )));
+    }
+    let details: VersionDetails = serde_json::from_slice(&bytes)
+        .map_err(|error| PlatformError::InvalidMetadata(error.to_string()))?;
+    if details.id != version.id {
+        return Err(PlatformError::InvalidMetadata(
+            "Version metadata ID does not match manifest entry".into(),
+        ));
+    }
+    validate_mojang_url(
+        &details.downloads.client.url,
+        &["piston-data.mojang.com"],
+    )?;
+    validate_sha1(&details.downloads.client.sha1)?;
+    Ok(details)
+}
+
+/// Download the official client JAR into the caller-selected instance directory.
+/// The partial file is never promoted unless both expected size and SHA-1 match.
+/// A SHA-256 digest is also calculated and returned for local release records.
+pub fn download_verified_client(
+    artifact: &DownloadArtifact,
+    destination: &Path,
+) -> Result<VerifiedDownload, PlatformError> {
+    validate_mojang_url(&artifact.url, &["piston-data.mojang.com"])?;
+    validate_sha1(&artifact.sha1)?;
+    if artifact.size == 0 || artifact.size > 1_073_741_824 {
+        return Err(PlatformError::InvalidMetadata(
+            "Client artifact size is outside the accepted 1 GiB limit".into(),
+        ));
+    }
+    let parent = destination.parent().ok_or_else(|| {
+        PlatformError::InvalidMetadata("Destination must have a parent directory".into())
+    })?;
+    std::fs::create_dir_all(parent)?;
+    let mut partial_name = destination.as_os_str().to_os_string();
+    partial_name.push(".part");
+    let partial = PathBuf::from(partial_name);
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&partial)?;
+
+    let result = (|| {
+        use std::io::{Read, Write};
+        let mut response = metadata_http_client()?
+            .get(&artifact.url)
+            .send()?
+            .error_for_status()?;
+        let mut sha1 = sha1::Sha1::new();
+        let mut sha256 = sha2::Sha256::new();
+        let mut total = 0_u64;
+        let mut buffer = [0_u8; 64 * 1024];
+        loop {
+            let read = response.read(&mut buffer)?;
+            if read == 0 {
+                break;
+            }
+            total = total.saturating_add(read as u64);
+            if total > artifact.size {
+                return Err(PlatformError::Integrity(
+                    "Downloaded client exceeds the published size".into(),
+                ));
+            }
+            sha1.update(&buffer[..read]);
+            sha256.update(&buffer[..read]);
+            file.write_all(&buffer[..read])?;
+        }
+        file.sync_all()?;
+        let actual_sha1 = format!("{:x}", sha1.finalize());
+        let actual_sha256 = format!("{:x}", sha256.finalize());
+        if total != artifact.size || !actual_sha1.eq_ignore_ascii_case(&artifact.sha1) {
+            return Err(PlatformError::Integrity(
+                "Downloaded client size or SHA-1 does not match Mojang metadata".into(),
+            ));
+        }
+        drop(file);
+        std::fs::rename(&partial, destination)?;
+        Ok(VerifiedDownload {
+            path: destination.to_path_buf(),
+            size: total,
+            sha1: actual_sha1,
+            sha256: actual_sha256,
+        })
+    })();
+
+    if result.is_err() {
+        let _ = std::fs::remove_file(&partial);
+    }
+    result
+}
+
+fn metadata_http_client() -> Result<reqwest::blocking::Client, PlatformError> {
+    Ok(reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(120))
+        .user_agent(concat!("ElarumiClient/", env!("CARGO_PKG_VERSION")))
+        .build()?)
+}
+
+fn validate_mojang_url(url: &str, allowed_hosts: &[&str]) -> Result<(), PlatformError> {
+    let parsed = reqwest::Url::parse(url)
+        .map_err(|error| PlatformError::InvalidMetadata(error.to_string()))?;
+    if parsed.scheme() != "https"
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || !parsed.port_or_known_default().is_some_and(|port| port == 443)
+        || !parsed.host_str().is_some_and(|host| allowed_hosts.contains(&host))
+    {
+        return Err(PlatformError::InvalidMetadata(
+            "Metadata contains a URL outside the approved Mojang HTTPS hosts".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_sha1(value: &str) -> Result<(), PlatformError> {
+    if value.len() != 40 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(PlatformError::InvalidMetadata(
+            "Metadata contains an invalid SHA-1 digest".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Find Java runtimes already installed on this machine.
