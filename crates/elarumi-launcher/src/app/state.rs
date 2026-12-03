@@ -1,6 +1,6 @@
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use elarumi_core::{Edition, InstanceProfile};
+use elarumi_core::{Edition, InstanceProfile, ServerProfile};
 use elarumi_platform::{GameVersion, JavaInstallation, VersionInstallResult, VersionManifest};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,6 +21,11 @@ impl Page {
 pub(super) struct LauncherState {
     pub(super) page: Page,
     pub(super) profiles: Vec<InstanceProfile>,
+    pub(super) servers: Vec<ServerProfile>,
+    pub(super) new_server_name: String,
+    pub(super) new_server_address: String,
+    pub(super) new_server_port: String,
+    pub(super) new_server_edition: Edition,
     pub(super) java_installations: Vec<JavaInstallation>,
     pub(super) manifest_tx: Sender<Result<VersionManifest, String>>,
     pub(super) manifest_rx: Receiver<Result<VersionManifest, String>>,
@@ -47,6 +52,9 @@ impl LauncherState {
         Self {
             page: Page::Home,
             profiles: elarumi_storage::load_profiles().unwrap_or_default(),
+            servers: elarumi_storage::load_servers().unwrap_or_default(),
+            new_server_name: String::new(), new_server_address: String::new(),
+            new_server_port: "25565".into(), new_server_edition: Edition::Java,
             java_installations: elarumi_platform::discover_java_installations(),
             manifest_tx, manifest_rx, manifest_loading: false,
             latest_versions: None, latest_release: None,
