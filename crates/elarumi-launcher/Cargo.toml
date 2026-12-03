@@ -10,6 +10,7 @@ eframe.workspace = true
 egui.workspace = true
 elarumi-core = { path = "../elarumi-core" }
 elarumi-platform = { path = "../elarumi-platform" }
+elarumi-mods = { path = "../elarumi-mods" }
 elarumi-storage = { path = "../elarumi-storage" }
 tracing.workspace = true
 tracing-subscriber.workspace = true
