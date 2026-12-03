@@ -474,10 +474,10 @@ pub fn prepare_java_launch_plan(
             resolve_argument_entries(&version_arguments.game, &resolved_variables)?
                 .into_iter().map(std::ffi::OsString::from),
         );
-    } else if details.minecraft_arguments.is_some() {
-        return Err(PlatformError::InvalidMetadata(
-            "Legacy minecraftArguments need the legacy tokenizer before launch".into(),
-        ));
+    } else if let Some(legacy) = &details.minecraft_arguments {
+        for argument in tokenize_legacy_arguments(legacy)? {
+            arguments.push(std::ffi::OsString::from(resolve_placeholders(&argument, &resolved_variables)?));
+        }
     }
     if !working_directory.is_dir() {
         return Err(PlatformError::InvalidMetadata("Game working directory does not exist".into()));
@@ -491,6 +491,50 @@ pub fn prepare_java_launch_plan(
     })
 }
 
+
+/// Tokenize legacy Mojang arguments without invoking a shell.
+pub fn tokenize_legacy_arguments(input: &str) -> Result<Vec<String>, PlatformError> {
+    let mut tokens = Vec::new();
+    let mut token = String::new();
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut started = false;
+    for character in input.chars() {
+        if escaped {
+            token.push(character);
+            escaped = false;
+            started = true;
+            continue;
+        }
+        if character == '\\' && quote.is_some() {
+            escaped = true;
+            continue;
+        }
+        if character == '\'' || character == '"' {
+            match quote {
+                Some(active) if active == character => quote = None,
+                None => quote = Some(character),
+                _ => token.push(character),
+            }
+            started = true;
+            continue;
+        }
+        if character.is_whitespace() && quote.is_none() {
+            if started {
+                tokens.push(std::mem::take(&mut token));
+                started = false;
+            }
+        } else {
+            token.push(character);
+            started = true;
+        }
+    }
+    if escaped || quote.is_some() {
+        return Err(PlatformError::InvalidMetadata("Malformed quoting in legacy minecraftArguments".into()));
+    }
+    if started { tokens.push(token); }
+    Ok(tokens)
+}
 
 pub fn resolve_argument_entries(
     entries: &[ArgumentEntry],
@@ -1034,6 +1078,19 @@ pub fn parse_java_version(output: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tokenizes_legacy_arguments_with_quoted_spaces() {
+        assert_eq!(
+            tokenize_legacy_arguments(r#"--username Player --gameDir "C:\Games\Minecraft Data" --demo"#).unwrap(),
+            vec!["--username", "Player", "--gameDir", r"C:\Games\Minecraft Data", "--demo"]
+        );
+    }
+
+    #[test]
+    fn rejects_unclosed_legacy_argument_quotes() {
+        assert!(tokenize_legacy_arguments(r#"--gameDir "unfinished"#).is_err());
+    }
 
     #[test]
     fn parses_modern_openjdk_version() {
