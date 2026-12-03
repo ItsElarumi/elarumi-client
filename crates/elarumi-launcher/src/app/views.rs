@@ -71,6 +71,13 @@ pub(super) fn home(ui: &mut egui::Ui, state: &mut LauncherState) {
         if let Some(result) = &state.install_result {
             ui.label(format!("Verified Minecraft {}", result.details.id));
             ui.label(format!("Client SHA-256: {}", result.download.sha256));
+            if state.auth_account.is_some() && !state.java_installations.is_empty() {
+                if ui.button(format!("Launch Minecraft {}", result.details.id)).clicked() {
+                    state.request_launch = true;
+                }
+            } else {
+                ui.label("Sign in with Microsoft and install a compatible Java runtime to enable launching.");
+            }
         }
     });
 }
