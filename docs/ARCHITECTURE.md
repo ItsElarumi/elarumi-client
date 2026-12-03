@@ -27,7 +27,7 @@ Optional Elarumi hosted services (separate proprietary boundary)
 ## Crate responsibilities
 
 - `elarumi-core`: platform-independent models, validation, errors and events.
-- `elarumi-launcher`: native desktop presentation only; UI state must not own download or launch logic.
+- `elarumi-launcher`: native desktop presentation split into `app/state.rs`, `app/theme.rs` and independent page views; UI state must not own download or launch logic.
 - `elarumi-runtime`: direct OS process creation, status, logs, cancellation and exit reporting. Never shell-interpolates arguments.
 - `elarumi-platform`: Java and Bedrock adapters. Runtime-specific behavior is isolated here.
 - `elarumi-mods`: provider-neutral content manifests, compatibility checks and safe paths.
@@ -59,4 +59,4 @@ Optional Elarumi hosted services (separate proprietary boundary)
 
 ## Current implementation boundary
 
-The new workspace currently includes a process supervisor primitive, content manifest/path validation and an opaque credential-vault handle boundary. These are foundations, not complete features. The current UI and Java metadata implementation are transitional and will be replaced behind these crate interfaces. CI must pass on all three desktop operating systems before these components are treated as stable.
+The new workspace currently includes a process supervisor primitive, content manifest/path validation and an opaque credential-vault handle boundary. These are foundations, not complete features. The launcher UI has been rebuilt into a modular native shell with separate state, theme and page-view modules. The Java metadata/install adapter remains transitional and must be moved behind application commands. CI must pass on all three desktop operating systems before these components are treated as stable. CI must pass on all three desktop operating systems before these components are treated as stable.
