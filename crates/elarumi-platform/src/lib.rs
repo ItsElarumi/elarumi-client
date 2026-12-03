@@ -8,6 +8,7 @@ use std::{
 };
 use elarumi_core::Edition;
 use serde::Deserialize;
+use sha1::Digest;
 use thiserror::Error;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,6 +144,7 @@ pub struct VerifiedDownload {
 pub fn fetch_java_version_details(
     version: &GameVersion,
 ) -> Result<VersionDetails, PlatformError> {
+    validate_sha1(&version.sha1)?;
     validate_mojang_url(&version.url, &["piston-meta.mojang.com", "launchermeta.mojang.com"])?;
     let client = metadata_http_client()?;
     let bytes = client.get(&version.url).send()?.error_for_status()?.bytes()?;
@@ -246,6 +248,7 @@ pub fn download_verified_client(
 fn metadata_http_client() -> Result<reqwest::blocking::Client, PlatformError> {
     Ok(reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(120))
+        .redirect(reqwest::redirect::Policy::none())
         .user_agent(concat!("ElarumiClient/", env!("CARGO_PKG_VERSION")))
         .build()?)
 }
@@ -411,6 +414,50 @@ mod tests {
     #[test]
     fn ignores_unrecognised_output() {
         assert_eq!(parse_java_version("Java runtime unavailable"), None);
+    }
+
+
+    #[test]
+    fn rejects_non_mojang_download_hosts() {
+        assert!(validate_mojang_url(
+            "https://example.com/client.jar",
+            &["piston-data.mojang.com"]
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn rejects_plain_http_download_urls() {
+        assert!(validate_mojang_url(
+            "http://piston-data.mojang.com/client.jar",
+            &["piston-data.mojang.com"]
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn validates_sha1_shape() {
+        assert!(validate_sha1("0123456789012345678901234567890123456789").is_ok());
+        assert!(validate_sha1("not-a-hash").is_err());
+    }
+
+    #[test]
+    fn parses_version_details_and_java_requirement() {
+        let json = r#"{
+            "id":"1.21.4",
+            "type":"release",
+            "releaseTime":"2024-12-03T00:00:00+00:00",
+            "mainClass":"net.minecraft.client.main.Main",
+            "javaVersion":{"component":"java-runtime-gamma","majorVersion":21},
+            "downloads":{"client":{
+                "sha1":"0123456789012345678901234567890123456789",
+                "size":123456,
+                "url":"https://piston-data.mojang.com/v1/objects/example/client.jar"
+            }}
+        }"#;
+        let details: VersionDetails = serde_json::from_str(json).unwrap();
+        assert_eq!(details.java_version.unwrap().major_version, 21);
+        assert_eq!(details.downloads.client.size, 123456);
     }
 
     #[test]
