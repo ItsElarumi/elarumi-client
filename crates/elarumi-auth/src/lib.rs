@@ -126,7 +126,7 @@ pub fn complete_device_code(
     if config.microsoft_client_id.trim().is_empty() { return Err(AuthError::NotConfigured); }
     let client = Client::builder().timeout(Duration::from_secs(25)).build()?;
     let deadline = std::time::Instant::now() + config.poll_timeout.min(Duration::from_secs(device.expires_in));
-    let microsoft_token = loop {
+    let (microsoft_token, microsoft_refresh_token) = loop {
         if std::time::Instant::now() >= deadline { return Err(AuthError::Timeout); }
         let response: TokenResponse = client.post(format!("{MS_BASE}/token"))
             .form(&[
@@ -134,7 +134,7 @@ pub fn complete_device_code(
                 ("client_id", config.microsoft_client_id.as_str()),
                 ("device_code", device.device_code.as_str()),
             ]).send()?.json()?;
-        if let Some(token) = response.access_token { break token; }
+        if let Some(token) = response.access_token { break (token, response.refresh_token); }
         match response.error.as_deref() {
             Some("authorization_pending") => thread::sleep(Duration::from_secs(device.interval.max(1))),
             Some("slow_down") => thread::sleep(Duration::from_secs(device.interval.saturating_add(5))),
@@ -165,7 +165,9 @@ pub fn complete_device_code(
     let entitlements: Value = client.get(MC_ENTITLEMENTS)
         .bearer_auth(mc_token).send()?.error_for_status()?.json()?;
     let owns_game = entitlements.get("items").and_then(Value::as_array)
-        .map(|items| !items.is_empty()).unwrap_or(false);
+        .map(|items| items.iter().any(|item| {
+            matches!(item.get("name").and_then(Value::as_str), Some("game_minecraft" | "product_minecraft"))
+        })).unwrap_or(false);
     if !owns_game { return Err(AuthError::MissingEntitlement); }
 
     let profile: Value = client.get(MC_PROFILE)
@@ -183,6 +185,11 @@ pub fn complete_device_code(
     let entry = keyring::Entry::new("dev.elarumi.client", &vault_id)
         .map_err(|e| AuthError::Vault(e.to_string()))?;
     entry.set_password(&mc_token).map_err(|e| AuthError::Vault(e.to_string()))?;
+    if let Some(refresh_token) = microsoft_refresh_token {
+        let refresh_entry = keyring::Entry::new("dev.elarumi.client", &format!("microsoft-refresh:{}", identity.uuid))
+            .map_err(|e| AuthError::Vault(e.to_string()))?;
+        refresh_entry.set_password(&refresh_token).map_err(|e| AuthError::Vault(e.to_string()))?;
+    }
     Ok(AuthenticatedAccount {
         identity,
         credential: CredentialHandle::from_vault_id(vault_id)?,
