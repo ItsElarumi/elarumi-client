@@ -60,6 +60,7 @@ pub enum AuthError {
 }
 
 #[derive(Debug, Clone)]
+#[derive(Debug, Clone)]
 pub struct CredentialHandle { opaque_id: String }
 impl CredentialHandle {
     pub fn from_vault_id(id: String) -> Result<Self, AuthError> {
