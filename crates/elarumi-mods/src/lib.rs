@@ -85,10 +85,19 @@ impl ModrinthClient {
     /// Downloads one provider-listed file and verifies size and SHA-1 before storing.
     pub fn download_verified(&self, file: &ModrinthFile, destination: &Path) -> Result<String, ContentError> {
         if !file.url.starts_with("https://cdn.modrinth.com/") { return Err(ContentError::InvalidResponse("unexpected download host".into())); }
-        let bytes = self.http.get(&file.url).send()?.error_for_status()?.bytes()?;
+        let expected_sha1 = file.hashes.sha1.as_deref();
+        let expected_sha512 = file.hashes.sha512.as_deref();
+        if expected_sha1.is_none() && expected_sha512.is_none() {
+            return Err(ContentError::InvalidResponse("provider supplied no supported checksum".into()));
+        }
+        let response = self.http.get(&file.url).send()?.error_for_status()?;
+        let bytes = read_bounded(response, file.size)?; 
         if bytes.len() as u64 != file.size { return Err(ContentError::InvalidResponse("download size mismatch".into())); }
-        if let Some(expected) = &file.hashes.sha1 {
+        if let Some(expected) = expected_sha1 {
             let actual = format!("{:x}", sha1::Sha1::digest(&bytes));
+            if !actual.eq_ignore_ascii_case(expected) { return Err(ContentError::HashMismatch); }
+        } else if let Some(expected) = expected_sha512 {
+            let actual = format!("{:x}", sha2::Sha512::digest(&bytes));
             if !actual.eq_ignore_ascii_case(expected) { return Err(ContentError::HashMismatch); }
         }
         let digest = format!("{:x}", Sha256::digest(&bytes));
@@ -152,13 +161,19 @@ impl CurseForgeClient {
 
     pub fn download_file(&self, file: &CurseForgeFile, destination: &Path) -> Result<String, ContentError> {
         let url = file.download_url.as_deref().ok_or_else(|| ContentError::InvalidResponse("provider did not supply a downloadable file URL".into()))?;
-        if !url.starts_with("https://") { return Err(ContentError::InvalidResponse("download URL must use HTTPS".into())); }
-        let bytes = self.http.get(url).header("x-api-key", &self.api_key).send()?.error_for_status()?.bytes()?;
-        if bytes.len() as u64 != file.file_length { return Err(ContentError::InvalidResponse("download size mismatch".into())); }
-        if let Some(hash) = file.hashes.iter().find(|h| h.algo == 1) {
-            let actual = format!("{:x}", sha1::Sha1::digest(&bytes));
-            if !actual.eq_ignore_ascii_case(&hash.value) { return Err(ContentError::HashMismatch); }
+        let parsed = reqwest::Url::parse(url).map_err(|e| ContentError::InvalidResponse(e.to_string()))?;
+        let host = parsed.host_str().unwrap_or_default();
+        if parsed.scheme() != "https" || !(host == "forgecdn.net" || host.ends_with(".forgecdn.net") || host == "curseforge.com" || host.ends_with(".curseforge.com")) {
+            return Err(ContentError::InvalidResponse("download host is not an approved CurseForge CDN".into()));
         }
+        // Never forward the API key to a CDN or arbitrary download host.
+        let response = self.http.get(parsed).send()?.error_for_status()?;
+        let bytes = read_bounded(response, file.file_length)?;
+        if bytes.len() as u64 != file.file_length { return Err(ContentError::InvalidResponse("download size mismatch".into())); }
+        let hash = file.hashes.iter().find(|h| h.algo == 1)
+            .ok_or_else(|| ContentError::InvalidResponse("CurseForge file has no SHA-1 checksum".into()))?;
+        let actual = format!("{:x}", sha1::Sha1::digest(&bytes));
+        if !actual.eq_ignore_ascii_case(&hash.value) { return Err(ContentError::HashMismatch); }
         let digest = format!("{:x}", Sha256::digest(&bytes));
         if let Some(parent) = destination.parent() { std::fs::create_dir_all(parent)?; }
         let temporary = destination.with_extension("download.tmp");
@@ -166,4 +181,22 @@ impl CurseForgeClient {
         std::fs::rename(temporary, destination)?;
         Ok(digest)
     }
+}
+
+fn read_bounded(mut response: reqwest::blocking::Response, expected_size: u64) -> Result<Vec<u8>, ContentError> {
+    use std::io::Read;
+    const MAX_CONTENT_BYTES: u64 = 536_870_912;
+    if expected_size == 0 || expected_size > MAX_CONTENT_BYTES {
+        return Err(ContentError::InvalidResponse("provider file exceeds the 512 MiB safety limit".into()));
+    }
+    if response.content_length().is_some_and(|length| length > MAX_CONTENT_BYTES) {
+        return Err(ContentError::InvalidResponse("provider response exceeds the 512 MiB safety limit".into()));
+    }
+    let mut limited = response.take(MAX_CONTENT_BYTES + 1);
+    let mut bytes = Vec::with_capacity(expected_size as usize);
+    limited.read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_CONTENT_BYTES {
+        return Err(ContentError::InvalidResponse("provider response exceeded the safety limit".into()));
+    }
+    Ok(bytes)
 }
