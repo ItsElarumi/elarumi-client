@@ -1,5 +1,7 @@
-//! Edition-aware community-content metadata and path validation.
+//! Edition-aware content catalogue, provider clients and path safety.
+use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::path::{Component, Path, PathBuf};
 use thiserror::Error;
 
@@ -9,41 +11,91 @@ pub enum ContentKind { JavaMod, ResourcePack, ShaderPack, BedrockAddon, BedrockR
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ContentManifest {
-    pub id: String,
-    pub name: String,
-    pub version: String,
-    pub kind: ContentKind,
-    pub game_versions: Vec<String>,
-    pub loader: Option<String>,
-    pub sha256: String,
+    pub id: String, pub name: String, pub version: String, pub kind: ContentKind,
+    pub game_versions: Vec<String>, pub loader: Option<String>, pub sha256: String,
 }
-
 #[derive(Debug, Error)]
 pub enum ContentError {
-    #[error("Content identifier is invalid")] InvalidId,
-    #[error("Content path escapes its installation directory")] UnsafePath,
-    #[error("Content hash must be a 64-character SHA-256 hex digest")] InvalidHash,
+    #[error("Invalid content identifier")] InvalidId,
+    #[error("Invalid SHA-256 digest")] InvalidHash,
+    #[error("Unsafe destination path")] UnsafePath,
+    #[error("Provider request failed: {0}")] Network(#[from] reqwest::Error),
+    #[error("Provider returned an invalid response: {0}")] InvalidResponse(String),
+    #[error("Downloaded file hash does not match provider metadata")] HashMismatch,
+    #[error("I/O error: {0}")] Io(#[from] std::io::Error),
 }
-
 impl ContentManifest {
     pub fn validate(&self) -> Result<(), ContentError> {
-        if self.id.is_empty() || self.id.len() > 128 ||
-            !self.id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
-            return Err(ContentError::InvalidId);
-        }
-        if self.sha256.len() != 64 || !self.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(ContentError::InvalidHash);
-        }
+        if self.id.is_empty() || self.id.len() > 128 || !self.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') { return Err(ContentError::InvalidId); }
+        if self.sha256.len() != 64 || !self.sha256.chars().all(|c| c.is_ascii_hexdigit()) { return Err(ContentError::InvalidHash); }
         Ok(())
     }
 }
-
-/// Accept only normal relative paths; reject roots, parent traversal and prefixes.
 pub fn safe_content_destination(root: &Path, relative: &Path) -> Result<PathBuf, ContentError> {
-    if relative.as_os_str().is_empty() || relative.components().any(|part| {
-        !matches!(part, Component::Normal(_))
-    }) {
-        return Err(ContentError::UnsafePath);
+    if relative.as_os_str().is_empty() { return Err(ContentError::UnsafePath); }
+    for component in relative.components() {
+        if !matches!(component, Component::Normal(_)) { return Err(ContentError::UnsafePath); }
     }
     Ok(root.join(relative))
+}
+#[derive(Debug, Clone, Deserialize)]
+pub struct ModrinthSearchResponse { pub hits: Vec<ModrinthProject>, pub offset: u32, pub limit: u32, pub total_hits: u32 }
+#[derive(Debug, Clone, Deserialize)]
+pub struct ModrinthProject {
+    pub project_id: String, pub slug: String, pub title: String, pub description: String,
+    pub project_type: String, pub downloads: u64, pub follows: u64, pub categories: Vec<String>,
+    pub versions: Vec<String>, pub icon_url: Option<String>, pub author: String,
+    pub latest_version: Option<String>, pub license: Option<String>,
+}
+#[derive(Debug, Clone, Deserialize)]
+pub struct ModrinthVersion {
+    pub id: String, pub project_id: String, pub name: String, pub version_number: String,
+    pub game_versions: Vec<String>, pub loaders: Vec<String>, pub files: Vec<ModrinthFile>,
+}
+#[derive(Debug, Clone, Deserialize)]
+pub struct ModrinthFile {
+    pub hashes: ModrinthHashes, pub url: String, pub filename: String,
+    pub primary: bool, pub size: u64,
+}
+#[derive(Debug, Clone, Deserialize)]
+pub struct ModrinthHashes { pub sha1: Option<String>, pub sha512: Option<String> }
+
+pub struct ModrinthClient { http: Client }
+impl ModrinthClient {
+    pub fn new(user_agent: &str) -> Result<Self, ContentError> {
+        let http = Client::builder().user_agent(user_agent).timeout(std::time::Duration::from_secs(30)).build()?;
+        Ok(Self { http })
+    }
+    pub fn search(&self, query: &str, project_type: &str, game_version: Option<&str>, loader: Option<&str>, limit: u8) -> Result<ModrinthSearchResponse, ContentError> {
+        let mut request = self.http.get("https://api.modrinth.com/v2/search")
+            .query(&[("query", query), ("limit", &limit.clamp(1, 100).to_string())]);
+        let mut facets = vec![vec![format!("project_type:{project_type}")]];
+        if let Some(version) = game_version { facets.push(vec![format!("versions:{version}")]); }
+        if let Some(loader) = loader { facets.push(vec![format!("categories:{loader}")]); }
+        request = request.query(&[("facets", serde_json::to_string(&facets).map_err(|e| ContentError::InvalidResponse(e.to_string()))?)]);
+        Ok(request.send()?.error_for_status()?.json()?)
+    }
+    pub fn versions(&self, project_id: &str, game_version: Option<&str>, loader: Option<&str>) -> Result<Vec<ModrinthVersion>, ContentError> {
+        if project_id.is_empty() || !project_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') { return Err(ContentError::InvalidId); }
+        let mut request = self.http.get(format!("https://api.modrinth.com/v2/project/{project_id}/version"));
+        if let Some(version) = game_version { request = request.query(&[("game_versions", format!("[\"{version}\"]"))]); }
+        if let Some(loader) = loader { request = request.query(&[("loaders", format!("[\"{loader}\"]"))]); }
+        Ok(request.send()?.error_for_status()?.json()?)
+    }
+    /// Downloads one provider-listed file and verifies size and SHA-1 before storing.
+    pub fn download_verified(&self, file: &ModrinthFile, destination: &Path) -> Result<String, ContentError> {
+        if !file.url.starts_with("https://cdn.modrinth.com/") { return Err(ContentError::InvalidResponse("unexpected download host".into())); }
+        let bytes = self.http.get(&file.url).send()?.error_for_status()?.bytes()?;
+        if bytes.len() as u64 != file.size { return Err(ContentError::InvalidResponse("download size mismatch".into())); }
+        if let Some(expected) = &file.hashes.sha1 {
+            let actual = format!("{:x}", sha1::Sha1::digest(&bytes));
+            if !actual.eq_ignore_ascii_case(expected) { return Err(ContentError::HashMismatch); }
+        }
+        let digest = format!("{:x}", Sha256::digest(&bytes));
+        if let Some(parent) = destination.parent() { std::fs::create_dir_all(parent)?; }
+        let temporary = destination.with_extension("download.tmp");
+        std::fs::write(&temporary, &bytes)?;
+        std::fs::rename(temporary, destination)?;
+        Ok(digest)
+    }
 }
