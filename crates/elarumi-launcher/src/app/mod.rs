@@ -77,6 +77,28 @@ impl LauncherApp {
             self.state.server_status_text.insert(id, message);
         }
 
+        if let Ok(result) = self.state.auth_start_rx.try_recv() {
+            self.state.auth_loading = false;
+            match result {
+                Ok(device) => {
+                    self.state.status = "Microsoft device code ready · complete sign-in in your browser".into();
+                    self.state.device_code = Some(device);
+                }
+                Err(error) => self.state.status = format!("Microsoft sign-in could not start: {error}"),
+            }
+        }
+        if let Ok(result) = self.state.auth_finish_rx.try_recv() {
+            self.state.auth_loading = false;
+            self.state.device_code = None;
+            match result {
+                Ok(account) => {
+                    self.state.status = format!("Signed in as {}", account.identity.display_name);
+                    self.state.auth_account = Some(account);
+                }
+                Err(error) => self.state.status = format!("Microsoft sign-in failed: {error}"),
+            }
+        }
+
         if let Ok(result) = self.state.mod_search_rx.try_recv() {
             self.state.mod_search_loading = false;
             match result {
@@ -85,12 +107,46 @@ impl LauncherApp {
             }
         }
 
-        if self.state.manifest_loading || self.state.install_loading || self.state.mod_search_loading {
+        if self.state.manifest_loading || self.state.install_loading || self.state.mod_search_loading || self.state.auth_loading {
             ctx.request_repaint_after(Duration::from_millis(180));
         }
     }
 
     fn dispatch_commands(&mut self) {
+        if self.state.request_auth_logout {
+            self.state.request_auth_logout = false;
+            if let Some(account) = self.state.auth_account.take() {
+                let _ = elarumi_auth::remove_credentials(&account.credential);
+                self.state.status = "Signed out · local profile data retained".into();
+            }
+            self.state.device_code = None;
+        }
+        if self.state.request_auth_start {
+            self.state.request_auth_start = false;
+            if !self.state.auth_loading {
+                self.state.auth_loading = true;
+                let sender = self.state.auth_start_tx.clone();
+                let config = elarumi_auth::AuthConfig { microsoft_client_id: self.state.microsoft_client_id.clone(), poll_timeout: Duration::from_secs(900) };
+                let _ = std::thread::Builder::new().name("elarumi-microsoft-device-code".into()).spawn(move || {
+                    let result = elarumi_auth::begin_device_code(&config).map_err(|error| error.to_string());
+                    let _ = sender.send(result);
+                });
+            }
+        }
+        if self.state.request_auth_finish {
+            self.state.request_auth_finish = false;
+            if !self.state.auth_loading {
+                if let Some(device) = self.state.device_code.clone() {
+                    self.state.auth_loading = true;
+                    let sender = self.state.auth_finish_tx.clone();
+                    let config = elarumi_auth::AuthConfig { microsoft_client_id: self.state.microsoft_client_id.clone(), poll_timeout: Duration::from_secs(900) };
+                    let _ = std::thread::Builder::new().name("elarumi-microsoft-token-exchange".into()).spawn(move || {
+                        let result = elarumi_auth::complete_device_code(&config, &device).map_err(|error| error.to_string());
+                        let _ = sender.send(result);
+                    });
+                }
+            }
+        }
         for (id, host, port) in std::mem::take(&mut self.state.server_ping_requests) {
             let sender = self.state.server_ping_tx.clone();
             let _ = std::thread::Builder::new().name("elarumi-server-ping".into()).spawn(move || {
@@ -203,7 +259,7 @@ impl eframe::App for LauncherApp {
                     Page::Instances => views::instances(ui, &mut self.state),
                     Page::Servers => views::servers(ui, &mut self.state),
                     Page::Mods => views::mods(ui, &mut self.state),
-                    Page::Settings => views::settings(ui, &self.state),
+                    Page::Settings => views::settings(ui, &mut self.state),
                 }
             });
         });
