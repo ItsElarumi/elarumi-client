@@ -34,6 +34,9 @@ pub(super) struct LauncherState {
     pub(super) new_name: String,
     pub(super) edition: Edition,
     pub(super) show_create: bool,
+    pub(super) request_manifest: bool,
+    pub(super) request_install: bool,
+    pub(super) request_java_scan: bool,
     pub(super) status: String,
 }
 
@@ -49,6 +52,7 @@ impl LauncherState {
             latest_versions: None, latest_release: None,
             install_tx, install_rx, install_loading: false, install_result: None,
             new_name: String::new(), edition: Edition::Java, show_create: false,
+            request_manifest: false, request_install: false, request_java_scan: false,
             status: "Ready · local-first mode".into(),
         }
     }
