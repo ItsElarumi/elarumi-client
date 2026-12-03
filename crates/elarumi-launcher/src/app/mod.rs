@@ -71,6 +71,7 @@ impl LauncherApp {
         }
 
         while let Ok((id, result)) = self.state.server_ping_rx.try_recv() {
+            self.state.server_pings_inflight = self.state.server_pings_inflight.saturating_sub(1);
             let message = match result {
                 Ok(status) => format!("{} · {}/{} players · protocol {}", status.version_name, status.players_online, status.players_max, status.protocol),
                 Err(error) => format!("Offline / unavailable: {error}"),
@@ -138,7 +139,7 @@ impl LauncherApp {
             }
         }
 
-        if self.state.manifest_loading || self.state.install_loading || self.state.mod_search_loading || self.state.mod_versions_loading || self.state.mod_install_loading || self.state.auth_loading {
+        if self.state.manifest_loading || self.state.install_loading || self.state.mod_search_loading || self.state.mod_versions_loading || self.state.mod_install_loading || self.state.auth_loading || self.state.server_pings_inflight > 0 {
             ctx.request_repaint_after(Duration::from_millis(180));
         }
     }
@@ -181,11 +182,15 @@ impl LauncherApp {
         }
         for (id, host, port) in std::mem::take(&mut self.state.server_ping_requests) {
             let sender = self.state.server_ping_tx.clone();
-            let _ = std::thread::Builder::new().name("elarumi-server-ping".into()).spawn(move || {
+            self.state.server_pings_inflight += 1;
+            if std::thread::Builder::new().name("elarumi-server-ping".into()).spawn(move || {
                 let result = elarumi_platform::query_java_server_status(&host, port, std::time::Duration::from_secs(4))
                     .map_err(|error| error.to_string());
                 let _ = sender.send((id, result));
-            });
+            }).is_err() {
+                self.state.server_pings_inflight = self.state.server_pings_inflight.saturating_sub(1);
+                self.state.status = "Could not start server status check".into();
+            }
         }
         if self.state.request_manifest {
             self.state.request_manifest = false;
@@ -445,6 +450,7 @@ impl eframe::App for LauncherApp {
             }
         } else { false };
         if process_exited { self.game_process = None; }
+        if self.game_process.is_some() { ctx.request_repaint_after(Duration::from_millis(500)); }
 
         egui::TopBottomPanel::bottom("elarumi_status").show(ctx, |ui| {
             ui.horizontal(|ui| {
