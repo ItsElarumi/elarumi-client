@@ -21,14 +21,14 @@ The launcher UI and application logic are Rust. Java Edition mod loaders and Bed
 - Create and persist local launcher profiles.
 - Detect installed Java runtimes through `JAVA_HOME`, `PATH` and common OS install locations; show discovered versions and executable paths in Instances.
 - Fetch the official Mojang Java Edition version manifest on demand, showing latest release/snapshot and available version count.
-- Install the official Java client JAR into the app data directory after validating Mojang's version-metadata SHA-1, artifact SHA-1 and byte size; calculate and display a local SHA-256 digest.
+- Install the official Java client JAR, common platform-applicable libraries and indexed asset objects after validating Mojang's SHA-1 and size metadata; calculate and display a local SHA-256 digest for the client JAR.
 - Local application data directory per operating system.
 - Dark Elarumi-purple visual identity.
 - Privacy-first defaults: no telemetry, no account connection, no background calls.
 - Rust modules and workspace boundaries for later features.
 - GitHub Actions formatting, lint and test workflow.
 
-This is a development foundation, not yet a playable Minecraft launcher. Java discovery is read-only and does not install, download or modify runtimes. Mojang version metadata is fetched only after the user presses the check button. The client JAR download is user-initiated and stored under the Elarumi Client app data directory. Libraries, assets, Microsoft sign-in and launching are not implemented yet. It does not download game binaries, authenticate Microsoft accounts, launch games, connect to servers, or install third-party mods yet.
+This is a development foundation, not yet a playable Minecraft launcher. Java discovery is read-only and does not install, download or modify runtimes. Mojang version metadata is fetched only after the user presses the check button. The client JAR download is user-initiated and stored under the Elarumi Client app data directory. Native library extraction, Microsoft sign-in and game launching are not implemented yet. The dependency installer currently handles common library artifacts and indexed asset objects; native classifiers and advanced rule conditions remain outstanding. It does not download game binaries, authenticate Microsoft accounts, launch games, connect to servers, or install third-party mods yet.
 
 ## Requirements
 
