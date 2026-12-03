@@ -1,11 +1,13 @@
-//! Edition-specific capabilities and local runtime discovery.
+//! Edition-specific capabilities, local runtime discovery and official game metadata.
 use std::{
     collections::HashSet,
     env,
     path::{Path, PathBuf},
     process::Command,
+    time::Duration,
 };
 use elarumi_core::Edition;
+use serde::Deserialize;
 use thiserror::Error;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,6 +23,8 @@ pub enum Capability {
 pub enum PlatformError {
     #[error("Capability is not implemented for {0}")]
     NotImplemented(Edition),
+    #[error("Could not retrieve official Minecraft version metadata: {0}")]
+    MetadataRequest(#[from] reqwest::Error),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +35,52 @@ pub struct JavaInstallation {
     pub version: Option<String>,
     /// Combined output from `java -version`, useful for diagnostics.
     pub version_output: String,
+}
+
+/// Official Mojang version manifest endpoint. Requests are only made when a
+/// caller explicitly invokes `fetch_java_version_manifest`.
+pub const JAVA_VERSION_MANIFEST_URL: &str =
+    "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct VersionManifest {
+    pub latest: LatestVersions,
+    pub versions: Vec<GameVersion>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct LatestVersions {
+    pub release: String,
+    pub snapshot: String,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct GameVersion {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub url: String,
+    #[serde(rename = "releaseTime")]
+    pub release_time: String,
+    pub sha1: String,
+    #[serde(rename = "complianceLevel", default)]
+    pub compliance_level: u8,
+}
+
+/// Fetch the official Mojang Java Edition version manifest over HTTPS.
+/// The fixed endpoint prevents callers from redirecting this client to an
+/// arbitrary metadata host. No game files are downloaded by this function.
+pub fn fetch_java_version_manifest() -> Result<VersionManifest, PlatformError> {
+    let client = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .user_agent(concat!("ElarumiClient/", env!("CARGO_PKG_VERSION")))
+        .build()?;
+    let manifest = client
+        .get(JAVA_VERSION_MANIFEST_URL)
+        .send()?
+        .error_for_status()?
+        .json::<VersionManifest>()?;
+    Ok(manifest)
 }
 
 pub fn supports(edition: Edition, capability: Capability) -> bool {
@@ -59,14 +109,12 @@ pub fn discover_java_installations() -> Vec<JavaInstallation> {
         }
     }
 
-    for path in common_java_paths() {
-        candidates.push(path);
-    }
+    candidates.extend(common_java_paths());
 
     let mut seen = HashSet::new();
     let mut installations = Vec::new();
     for candidate in candidates {
-        let identity = candidate.canonicalize().unwrap_or_else(|_| candidate.clone());
+        let identity = candidate.canonicalize().unwrap_or(candidate);
         if !seen.insert(identity.clone()) || !identity.is_file() {
             continue;
         }
@@ -90,17 +138,27 @@ fn java_executable(home: &Path) -> PathBuf {
 fn common_java_paths() -> Vec<PathBuf> {
     let mut paths = Vec::new();
     if cfg!(windows) {
-        for root in [r"C:\Program Files\Java", r"C:\Program Files\Eclipse Adoptium", r"C:\Program Files\Microsoft"] {
+        for root in [
+            r"C:\Program Files\Java",
+            r"C:\Program Files\Eclipse Adoptium",
+            r"C:\Program Files\Microsoft",
+        ] {
             if let Ok(entries) = std::fs::read_dir(root) {
                 paths.extend(entries.flatten().map(|entry| java_executable(&entry.path())));
             }
         }
     } else if cfg!(target_os = "macos") {
         if let Ok(entries) = std::fs::read_dir("/Library/Java/JavaVirtualMachines") {
-            paths.extend(entries.flatten().map(|entry| entry.path().join("Contents/Home/bin").join("java")));
+            paths.extend(entries.flatten().map(|entry| {
+                entry.path().join("Contents/Home/bin").join("java")
+            }));
         }
     } else {
-        for path in ["/usr/bin/java", "/usr/local/bin/java", "/usr/lib/jvm/default-java/bin/java"] {
+        for path in [
+            "/usr/bin/java",
+            "/usr/local/bin/java",
+            "/usr/lib/jvm/default-java/bin/java",
+        ] {
             paths.push(PathBuf::from(path));
         }
         if let Ok(entries) = std::fs::read_dir("/usr/lib/jvm") {
@@ -135,7 +193,9 @@ pub fn parse_java_version(output: &str) -> Option<String> {
             continue;
         }
         let token = line.split_whitespace().find(|part| {
-            part.chars().next().is_some_and(|c| c.is_ascii_digit() || c == '"')
+            part.chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_digit() || c == '"')
         })?;
         let version = token.trim_matches('"').trim_matches(',');
         if !version.is_empty() {
@@ -168,5 +228,25 @@ mod tests {
     #[test]
     fn ignores_unrecognised_output() {
         assert_eq!(parse_java_version("Java runtime unavailable"), None);
+    }
+
+    #[test]
+    fn parses_official_manifest_shape() {
+        let json = r#"{
+            "latest":{"release":"1.21.4","snapshot":"24w14a"},
+            "versions":[{
+                "id":"1.21.4",
+                "type":"release",
+                "url":"https://piston-meta.mojang.com/v1/packages/example/version.json",
+                "time":"2024-12-03T00:00:00+00:00",
+                "releaseTime":"2024-12-03T00:00:00+00:00",
+                "sha1":"0123456789012345678901234567890123456789",
+                "complianceLevel":1
+            }]
+        }"#;
+        let manifest: VersionManifest = serde_json::from_str(json).unwrap();
+        assert_eq!(manifest.latest.release, "1.21.4");
+        assert_eq!(manifest.versions[0].kind, "release");
+        assert_eq!(manifest.versions[0].compliance_level, 1);
     }
 }
