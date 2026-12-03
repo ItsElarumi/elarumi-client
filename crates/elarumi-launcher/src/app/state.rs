@@ -81,7 +81,7 @@ impl LauncherState {
         let auth_account = elarumi_storage::load_account().ok().flatten().and_then(|saved| {
             if saved.provider != "microsoft" { return None; }
             Some(AuthenticatedAccount {
-                identity: AccountIdentity { provider: IdentityProvider::Microsoft, subject: saved.subject, display_name: saved.display_name, uuid: saved.uuid },
+                identity: AccountIdentity { provider: IdentityProvider::Microsoft, subject: saved.subject, display_name: saved.display_name, uuid: saved.uuid, xuid: saved.xuid },
                 credential: CredentialHandle::from_vault_id(saved.credential_id).ok()?,
             })
         });
