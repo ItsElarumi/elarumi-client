@@ -116,6 +116,10 @@ pub struct VersionDetails {
     pub assets: Option<String>,
     #[serde(default)]
     pub libraries: Vec<LibraryEntry>,
+    #[serde(default)]
+    pub arguments: Option<VersionArguments>,
+    #[serde(default, rename = "minecraftArguments")]
+    pub minecraft_arguments: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -137,6 +141,56 @@ pub struct DownloadArtifact {
     pub url: String,
     #[serde(default)]
     pub path: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct VersionArguments {
+    #[serde(default)]
+    pub game: Vec<ArgumentEntry>,
+    #[serde(default)]
+    pub jvm: Vec<ArgumentEntry>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum ArgumentEntry {
+    Plain(String),
+    Conditional(ConditionalArgument),
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct ConditionalArgument {
+    pub rules: Vec<ArgumentRule>,
+    pub value: ArgumentValue,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum ArgumentValue {
+    One(String),
+    Many(Vec<String>),
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct ArgumentRule {
+    pub action: String,
+    #[serde(default)]
+    pub os: Option<ArgumentOs>,
+    #[serde(default)]
+    pub features: Option<HashMap<String, bool>>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct ArgumentOs {
+    pub name: Option<String>,
+    pub arch: Option<String>,
+    pub version: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LaunchVariables {
+    pub values: HashMap<String, String>,
+    pub features: HashMap<String, bool>,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -366,6 +420,7 @@ pub fn prepare_java_launch_plan(
     client_jar: &Path,
     libraries_root: &Path,
     working_directory: &Path,
+    variables: &LaunchVariables,
 ) -> Result<JavaLaunchPlan, PlatformError> {
     if details.main_class.trim().is_empty() || details.main_class.contains(char::from(0)) {
         return Err(PlatformError::InvalidMetadata("Invalid Java main class".into()));
@@ -383,11 +438,26 @@ pub fn prepare_java_launch_plan(
         }
     }
     let classpath = build_java_classpath(details, client_jar, libraries_root)?;
-    let mut arguments = vec![
-        std::ffi::OsString::from("-cp"),
-        classpath.clone(),
-        std::ffi::OsString::from(&details.main_class),
-    ];
+    let mut resolved_variables = variables.clone();
+    resolved_variables.values.insert("classpath".into(), classpath.to_string_lossy().into_owned());
+    resolved_variables.values.entry("library_directory".into()).or_insert_with(|| libraries_root.to_string_lossy().into_owned());
+    let mut arguments = if let Some(version_arguments) = &details.arguments {
+        resolve_argument_entries(&version_arguments.jvm, &resolved_variables)?
+            .into_iter().map(std::ffi::OsString::from).collect::<Vec<_>>()
+    } else {
+        vec![std::ffi::OsString::from("-cp"), classpath.clone()]
+    };
+    arguments.push(std::ffi::OsString::from(&details.main_class));
+    if let Some(version_arguments) = &details.arguments {
+        arguments.extend(
+            resolve_argument_entries(&version_arguments.game, &resolved_variables)?
+                .into_iter().map(std::ffi::OsString::from),
+        );
+    } else if details.minecraft_arguments.is_some() {
+        return Err(PlatformError::InvalidMetadata(
+            "Legacy minecraftArguments need the legacy tokenizer before launch".into(),
+        ));
+    }
     if !working_directory.is_dir() {
         return Err(PlatformError::InvalidMetadata("Game working directory does not exist".into()));
     }
@@ -398,6 +468,90 @@ pub fn prepare_java_launch_plan(
         classpath,
         required_java_major: required_major,
     })
+}
+
+
+pub fn resolve_argument_entries(
+    entries: &[ArgumentEntry],
+    variables: &LaunchVariables,
+) -> Result<Vec<String>, PlatformError> {
+    let mut resolved = Vec::new();
+    for entry in entries {
+        let values: Vec<&str> = match entry {
+            ArgumentEntry::Plain(value) => vec![value.as_str()],
+            ArgumentEntry::Conditional(conditional) => {
+                if argument_rules_allow(&conditional.rules, variables) {
+                    match &conditional.value {
+                        ArgumentValue::One(value) => vec![value.as_str()],
+                        ArgumentValue::Many(values) => values.iter().map(String::as_str).collect(),
+                    }
+                } else {
+                    Vec::new()
+                }
+            }
+        };
+        for value in values {
+            resolved.push(resolve_placeholders(value, variables)?);
+        }
+    }
+    Ok(resolved)
+}
+
+fn resolve_placeholders(
+    input: &str,
+    variables: &LaunchVariables,
+) -> Result<String, PlatformError> {
+    let mut output = String::new();
+    let mut remaining = input;
+    while let Some(start) = remaining.find("\${") {
+        output.push_str(&remaining[..start]);
+        let after = &remaining[start + 2..];
+        let end = after.find('}').ok_or_else(|| {
+            PlatformError::InvalidMetadata("Unclosed launch argument placeholder".into())
+        })?;
+        let key = &after[..end];
+        let value = variables.values.get(key).ok_or_else(|| {
+            PlatformError::InvalidMetadata(format!("Missing launch variable: {key}"))
+        })?;
+        if value.contains(char::from(0)) {
+            return Err(PlatformError::InvalidMetadata("Launch variable contains a NUL byte".into()));
+        }
+        output.push_str(value);
+        remaining = &after[end + 1..];
+    }
+    output.push_str(remaining);
+    Ok(output)
+}
+
+fn argument_rules_allow(rules: &[ArgumentRule], variables: &LaunchVariables) -> bool {
+    let mut allowed = false;
+    for rule in rules {
+        if !argument_rule_matches(rule, variables) {
+            continue;
+        }
+        allowed = rule.action == "allow";
+    }
+    allowed
+}
+
+fn argument_rule_matches(rule: &ArgumentRule, variables: &LaunchVariables) -> bool {
+    if let Some(os) = &rule.os {
+        let current_os = if cfg!(windows) { "windows" } else if cfg!(target_os = "macos") { "osx" } else { "linux" };
+        if os.name.as_deref().is_some_and(|name| name != current_os) {
+            return false;
+        }
+        if os.arch.is_some() || os.version.is_some() {
+            return false;
+        }
+    }
+    if let Some(features) = &rule.features {
+        for (feature, expected) in features {
+            if variables.features.get(feature).copied().unwrap_or(false) != *expected {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 pub fn build_java_classpath(
@@ -800,6 +954,30 @@ mod tests {
         let details: VersionDetails = serde_json::from_str(json).unwrap();
         assert_eq!(details.java_version.unwrap().major_version, 21);
         assert_eq!(details.downloads.client.size, 123456);
+    }
+
+    #[test]
+    fn resolves_modern_argument_placeholders() {
+        let entries = vec![ArgumentEntry::Plain("--username=\${auth_player_name}".into())];
+        let mut variables = LaunchVariables::default();
+        variables.values.insert("auth_player_name".into(), "Elarumi".into());
+        assert_eq!(
+            resolve_argument_entries(&entries, &variables).unwrap(),
+            vec!["--username=Elarumi"]
+        );
+    }
+
+    #[test]
+    fn skips_arguments_with_unmet_feature_rules() {
+        let entries = vec![ArgumentEntry::Conditional(ConditionalArgument {
+            rules: vec![ArgumentRule {
+                action: "allow".into(),
+                os: None,
+                features: Some(HashMap::from([("is_demo_user".into(), true)])),
+            }],
+            value: ArgumentValue::One("--demo".into()),
+        })];
+        assert!(resolve_argument_entries(&entries, &LaunchVariables::default()).unwrap().is_empty());
     }
 
     #[test]
