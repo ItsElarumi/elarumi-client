@@ -183,7 +183,7 @@ impl CurseForgeClient {
     }
 }
 
-fn read_bounded(mut response: reqwest::blocking::Response, expected_size: u64) -> Result<Vec<u8>, ContentError> {
+fn read_bounded(response: reqwest::blocking::Response, expected_size: u64) -> Result<Vec<u8>, ContentError> {
     use std::io::Read;
     const MAX_CONTENT_BYTES: u64 = 536_870_912;
     if expected_size == 0 || expected_size > MAX_CONTENT_BYTES {
