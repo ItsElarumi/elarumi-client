@@ -15,13 +15,16 @@
 - [x] Parse official Mojang Java Edition version manifest metadata.
 - [x] Fetch and verify version-specific Mojang metadata and Java runtime requirements.
 - [x] Download the official client JAR with published size/SHA-1 validation and local SHA-256 recording.
-- [ ] Resolve libraries/assets and validate runtime requirements for launch.
+- [x] Download common OS-applicable libraries and asset-index objects with size/SHA-1 verification.
+- [ ] Native classifier downloads/extraction and advanced library rule evaluation.
+- [ ] Validate runtime requirements and build a complete classpath for launch.
 - [ ] Safe process supervision and log capture.
 - [ ] Bedrock Windows discovery through documented mechanisms.
 
 ## 0.3 — Game launching
 - [ ] Official Microsoft authentication integration.
-- [ ] Java metadata and asset resolution.
+- [x] Java version metadata and common library/asset resolution.
+- [ ] Native libraries, logging configuration and complete launch argument substitution.
 - [ ] Launch Java with supported arguments.
 - [ ] Bedrock launch handoff where supported.
 - [ ] No proprietary game files bundled in releases.
