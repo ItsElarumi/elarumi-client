@@ -72,7 +72,7 @@ pub(super) fn home(ui: &mut egui::Ui, state: &mut LauncherState) {
             ui.label(format!("Verified Minecraft {}", result.details.id));
             ui.label(format!("Client SHA-256: {}", result.download.sha256));
             if state.auth_account.is_some() && !state.java_installations.is_empty() {
-                if ui.button(format!("Launch Minecraft {}", result.details.id)).clicked() {
+                if ui.add_enabled(!state.launch_loading, egui::Button::new(format!("Launch Minecraft {}", result.details.id))).clicked() {
                     state.request_launch = true;
                 }
             } else {
@@ -116,8 +116,10 @@ pub(super) fn instances(ui: &mut egui::Ui, state: &mut LauncherState) {
     if ui.button("Refresh Java runtimes").clicked() {
         state.request_java_scan = true;
     }
-    if state.java_installations.is_empty() {
-        ui.label("No Java runtime detected. A supported runtime is required to play Java Edition.");
+    if state.java_scan_loading {
+        ui.label("Scanning for Java runtimes…");
+    } else if state.java_installations.is_empty() {
+        ui.label("No Java runtime detected. Install a supported Java runtime, then refresh.");
     } else {
         for runtime in &state.java_installations {
             ui.group(|ui| {
