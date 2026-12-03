@@ -1,0 +1,26 @@
+[workspace]
+resolver = "2"
+members = ["crates/elarumi-core", "crates/elarumi-launcher", "crates/elarumi-security", "crates/elarumi-storage", "crates/elarumi-platform", "crates/elarumi-api"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["Elarumi"]
+repository = "https://github.com/ItsElarumi/elarumi-client"
+
+[workspace.dependencies]
+anyhow = "1"
+chrono = { version = "0.4", features = ["serde"] }
+eframe = { version = "0.29", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
+egui = "0.29"
+hex = "0.4"
+directories = "5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4", "serde"] }
