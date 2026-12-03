@@ -2,7 +2,8 @@ use eframe::egui;
 use std::sync::mpsc::{self, Receiver, Sender};
 use elarumi_core::{Edition, InstanceProfile};
 use elarumi_platform::{
-    discover_java_installations, fetch_java_version_manifest, JavaInstallation, VersionManifest,
+    discover_java_installations, download_official_client_version, fetch_java_version_manifest,
+    GameVersion, JavaInstallation, VersionInstallResult, VersionManifest,
 };
 use tracing_subscriber::EnvFilter;
 
@@ -57,6 +58,11 @@ struct LauncherApp {
     manifest_rx: Receiver<Result<VersionManifest, String>>,
     manifest_loading: bool,
     latest_versions: Option<(String, String, usize)>,
+    latest_release_entry: Option<GameVersion>,
+    install_tx: Sender<Result<VersionInstallResult, String>>,
+    install_rx: Receiver<Result<VersionInstallResult, String>>,
+    install_loading: bool,
+    install_result: Option<VersionInstallResult>,
     new_name: String,
     edition: Edition,
     show_create: bool,
@@ -72,6 +78,7 @@ impl LauncherApp {
         let profiles = elarumi_storage::load_profiles().unwrap_or_default();
         let java_installations = discover_java_installations();
         let (manifest_tx, manifest_rx) = mpsc::channel();
+        let (install_tx, install_rx) = mpsc::channel();
 
         Self {
             page: Page::Overview,
@@ -81,6 +88,11 @@ impl LauncherApp {
             manifest_rx,
             manifest_loading: false,
             latest_versions: None,
+            latest_release_entry: None,
+            install_tx,
+            install_rx,
+            install_loading: false,
+            install_result: None,
             new_name: String::new(),
             edition: Edition::Java,
             show_create: false,
@@ -225,6 +237,44 @@ impl LauncherApp {
                     ui.label(format!("{count} versions listed in the manifest."));
                 }
 
+                if let Some(version) = self.latest_release_entry.clone() {
+                    let install_clicked = ui
+                        .add_enabled(!self.install_loading, egui::Button::new("Download verified latest release"))
+                        .clicked();
+                    if install_clicked {
+                        self.install_loading = true;
+                        self.install_result = None;
+                        let sender = self.install_tx.clone();
+                        std::thread::spawn(move || {
+                            let result = elarumi_storage::data_dir()
+                                .map_err(|error| error.to_string())
+                                .and_then(|root| {
+                                    download_official_client_version(
+                                        &version,
+                                        &root.join("downloads").join("java"),
+                                    )
+                                    .map_err(|error| error.to_string())
+                                });
+                            let _ = sender.send(result);
+                        });
+                    }
+                }
+
+                if self.install_loading {
+                    ui.label("Downloading and verifying the official client JAR…");
+                }
+                if let Some(result) = &self.install_result {
+                    ui.label(format!(
+                        "Installed {} · Java {} required",
+                        result.details.id,
+                        result.details.java_version.as_ref()
+                            .map(|requirement| requirement.major_version.to_string())
+                            .unwrap_or_else(|| "version not specified".into())
+                    ));
+                    ui.label(format!("SHA-256: {}", result.download.sha256));
+                    ui.label(result.download.path.display().to_string());
+                }
+
                 ui.heading("Detected Java runtimes");
                 ui.label("Read-only scan of JAVA_HOME, PATH and common install locations.");
 
@@ -271,7 +321,7 @@ impl LauncherApp {
 
 impl eframe::App for LauncherApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if self.manifest_loading {
+        if self.manifest_loading || self.install_loading {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
 
@@ -279,6 +329,12 @@ impl eframe::App for LauncherApp {
             self.manifest_loading = false;
             match result {
                 Ok(manifest) => {
+                    let release_id = manifest.latest.release.clone();
+                    self.latest_release_entry = manifest
+                        .versions
+                        .iter()
+                        .find(|version| version.id == release_id)
+                        .cloned();
                     self.latest_versions = Some((
                         manifest.latest.release,
                         manifest.latest.snapshot,
@@ -288,6 +344,19 @@ impl eframe::App for LauncherApp {
                 }
                 Err(error) => {
                     self.status = format!("Version metadata request failed: {error}");
+                }
+            }
+        }
+
+        if let Ok(result) = self.install_rx.try_recv() {
+            self.install_loading = false;
+            match result {
+                Ok(installed) => {
+                    self.status = format!("Verified Minecraft {} client JAR installed", installed.details.id);
+                    self.install_result = Some(installed);
+                }
+                Err(error) => {
+                    self.status = format!("Client download failed: {error}");
                 }
             }
         }
