@@ -1,70 +1,73 @@
 # Elarumi Client
 
-**Beyond the Game.** A Rust-first, cross-platform Minecraft launcher and ecosystem.
+**Beyond the Game.** A native, Rust-first Minecraft launcher and client ecosystem for Windows, Linux and macOS.
 
-Target platforms: Windows, Linux and macOS. Licensing direction: open-source core, with proprietary Elarumi-operated services kept in separate service repositories.
+Elarumi Client is being rebuilt around a clean Rust application architecture. The goal is a small native footprint, predictable resource use, secure process isolation, fast startup, and edition-specific adapters. Elarumi-owned software is Rust; Minecraft's own game engines and required Java/Bedrock runtimes remain the game vendor's components.
 
-## Rust-first architecture
+## Rewrite direction
 
-- `elarumi-launcher`: native desktop launcher UI using egui/eframe.
-- `elarumi-core`: shared domain models and profile operations.
-- `elarumi-storage`: local app data and JSON persistence.
-- `elarumi-platform`: platform/edition capability boundaries.
-- `elarumi-security`: SHA-256, release integrity primitives and trust models.
-- `elarumi-api`: typed API boundary for future Elarumi-hosted services.
+- Native desktop interface; no Electron, Chromium or embedded web runtime.
+- Rust workspace split into focused crates with explicit interfaces.
+- Java Edition adapter: official metadata, runtime selection, dependency verification, launch planning and process supervision.
+- Bedrock adapter: separate install/content/runtime integration; never pretend Java mod APIs work on Bedrock.
+- Content manager: typed Java mods, resource packs, shaders and Bedrock add-ons.
+- Microsoft identity: official browser/device-code flow only; no password collection.
+- OS credential vault for secrets; no plaintext token files.
+- No telemetry by default. Network requests occur only for a user-requested feature.
+- SHA-256 release records, signed update metadata, strict archive/path validation.
+- Open-source core; proprietary Elarumi-hosted services remain separate.
 
-The launcher UI and application logic are Rust. Java Edition mod loaders and Bedrock add-ons retain their required platform-specific formats and APIs; Rust orchestrates and manages them rather than replacing their runtime requirements.
+## Workspace
 
-## Current foundation
+| Crate | Responsibility |
+|---|---|
+| `elarumi-core` | Shared domain types and validation |
+| `elarumi-launcher` | Native desktop shell (prototype being replaced by the modular v2 UI) |
+| `elarumi-runtime` | Direct process supervision; never invokes a shell |
+| `elarumi-mods` | Edition-aware content manifests and safe destination paths |
+| `elarumi-auth` | Authentication boundary and opaque credential-vault handles |
+| `elarumi-platform` | Java/Bedrock platform adapters and official metadata |
+| `elarumi-storage` | OS application-data paths and local persistence |
+| `elarumi-security` | Integrity and trust primitives |
+| `elarumi-api` | Boundary to optional Elarumi-hosted services |
 
-- Native Rust desktop UI with Overview, Instances, Servers, Mods and Settings.
-- Create and persist local launcher profiles.
-- Detect installed Java runtimes through `JAVA_HOME`, `PATH` and common OS install locations; show discovered versions and executable paths in Instances.
-- Fetch the official Mojang Java Edition version manifest on demand, showing latest release/snapshot and available version count.
-- Install the official Java client JAR, common platform-applicable libraries and indexed asset objects after validating Mojang's SHA-1 and size metadata; calculate and display a local SHA-256 digest for the client JAR.
-- Local application data directory per operating system.
-- Dark Elarumi-purple visual identity.
-- Privacy-first defaults: no telemetry, no account connection, no background calls.
-- Rust modules and workspace boundaries for later features.
-- GitHub Actions formatting, lint and test workflow.
+## Performance strategy
 
-This is a development foundation, not yet a playable Minecraft launcher. Java discovery is read-only and does not install, download or modify runtimes. Mojang version metadata is fetched only after the user presses the check button. The client JAR download is user-initiated and stored under the Elarumi Client app data directory. Microsoft sign-in and process execution are not implemented yet. Platform-specific native classifiers are downloaded and extracted with archive path checks, metadata exclusions and decompression-size limits. The platform crate now prepares a verified Java classpath, checks the required Java major version, and resolves modern Mojang JVM/game argument placeholders when the caller supplies authenticated launch variables. The dependency installer currently handles common library artifacts and indexed asset objects; native classifiers and advanced rule conditions remain outstanding. It does not download game binaries, authenticate Microsoft accounts, launch games, connect to servers, or install third-party mods yet.
+Release builds use maximum compiler optimization, thin LTO, one codegen unit and symbol stripping. The UI is native Rust. Heavy network and disk operations must run away from the UI thread, use bounded concurrency, stream large files, and avoid repeated hashing of already verified immutable artifacts. Startup should load local state first and defer network work until requested.
 
-## Requirements
+We will measure cold startup, idle memory, instance switching, metadata refresh and install throughput on Windows, Linux and macOS before claiming performance wins. Rust alone does not guarantee a faster game; the benchmark target is Elarumi's launcher and services.
 
-Install Rust stable using rustup. On Linux, install your distribution's native graphics development packages required by eframe/winit (X11/Wayland). On Windows install the Visual Studio C++ build tools. On macOS install Xcode Command Line Tools.
+## Current status
 
-## Run
+The v2 workspace foundation has been started: optimized release profile, direct process-supervision primitives, typed edition-aware content manifests, safe relative-path validation, and an authentication boundary that does not expose secrets. The existing launcher UI and Java metadata implementation are transitional pieces, not the finished from-scratch product. They will be replaced or integrated only behind the new modular interfaces after tests and CI validate the new architecture.
+
+This is not yet a playable or production-ready launcher. The game process supervisor is not yet wired to a complete authenticated Java launch flow. Microsoft OAuth, OS keychain integration, Bedrock integration, mod-provider clients, signed updates and full native UI rewrite remain in progress.
+
+## Build
+
+Install stable Rust with rustup, then:
 
 ```bash
 cargo run -p elarumi-launcher
-```
-
-## Quality checks
-
-```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-```
-
-## Build release binary
-
-```bash
 cargo build --release -p elarumi-launcher
 ```
 
-## Project principles
+Linux builds may require native X11/Wayland development packages; Windows requires the MSVC build tools; macOS requires Xcode Command Line Tools.
+
+## Principles
 
 1. Never bundle proprietary Minecraft game files.
-2. Use official authentication flows; never collect Microsoft passwords.
-3. Keep Java and Bedrock integration separate behind typed adapters.
-4. Make telemetry opt-in and redact secrets from logs.
-5. Restrict moderation to Elarumi services and participating servers.
-6. Require evidence, scoped reasons, audit trails and appeals for enforcement.
-7. Avoid covert hardware fingerprinting and invasive device identification.
-8. Verify signed release metadata and publish SHA-256 hashes.
+2. Never collect Microsoft passwords.
+3. Keep Java and Bedrock runtimes and content formats separate.
+4. Never silently install or execute third-party content.
+5. Keep telemetry off unless the user explicitly opts in.
+6. Keep secrets out of logs and ordinary configuration files.
+7. Restrict enforcement to Elarumi-operated or participating services.
+8. Make moderation reviewable, scoped and appealable.
 
 ## Licensing
 
-The open-source core is MIT licensed. Elarumi-hosted services, service infrastructure and separately identified brand assets may use separate proprietary terms. Third-party mods and assets remain governed by their own licenses.
+The open-source core is MIT licensed. Elarumi-hosted services and separately identified brand assets may use separate terms. Third-party mods, libraries and assets retain their own licenses.
