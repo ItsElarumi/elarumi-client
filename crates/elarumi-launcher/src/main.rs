@@ -201,7 +201,6 @@ impl LauncherApp {
                 }
 
                 ui.add_space(20.0);
-                ui.add_space(20.0);
                 ui.heading("Official Minecraft Java versions");
                 ui.label("Fetches version metadata from Mojang; it does not download game files.");
 
@@ -272,6 +271,10 @@ impl LauncherApp {
 
 impl eframe::App for LauncherApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.manifest_loading {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        }
+
         if let Ok(result) = self.manifest_rx.try_recv() {
             self.manifest_loading = false;
             match result {
