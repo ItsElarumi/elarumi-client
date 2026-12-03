@@ -1,0 +1,55 @@
+use std::sync::mpsc::{self, Receiver, Sender};
+
+use elarumi_core::{Edition, InstanceProfile};
+use elarumi_platform::{GameVersion, JavaInstallation, VersionInstallResult, VersionManifest};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Page { Home, Instances, Servers, Mods, Settings }
+
+impl Page {
+    pub(super) fn title(self) -> &'static str {
+        match self {
+            Self::Home => "Overview",
+            Self::Instances => "Instances",
+            Self::Servers => "Servers",
+            Self::Mods => "Mod library",
+            Self::Settings => "Settings",
+        }
+    }
+}
+
+pub(super) struct LauncherState {
+    pub(super) page: Page,
+    pub(super) profiles: Vec<InstanceProfile>,
+    pub(super) java_installations: Vec<JavaInstallation>,
+    pub(super) manifest_tx: Sender<Result<VersionManifest, String>>,
+    pub(super) manifest_rx: Receiver<Result<VersionManifest, String>>,
+    pub(super) manifest_loading: bool,
+    pub(super) latest_versions: Option<(String, String, usize)>,
+    pub(super) latest_release: Option<GameVersion>,
+    pub(super) install_tx: Sender<Result<VersionInstallResult, String>>,
+    pub(super) install_rx: Receiver<Result<VersionInstallResult, String>>,
+    pub(super) install_loading: bool,
+    pub(super) install_result: Option<VersionInstallResult>,
+    pub(super) new_name: String,
+    pub(super) edition: Edition,
+    pub(super) show_create: bool,
+    pub(super) status: String,
+}
+
+impl LauncherState {
+    pub(super) fn new() -> Self {
+        let (manifest_tx, manifest_rx) = mpsc::channel();
+        let (install_tx, install_rx) = mpsc::channel();
+        Self {
+            page: Page::Home,
+            profiles: elarumi_storage::load_profiles().unwrap_or_default(),
+            java_installations: elarumi_platform::discover_java_installations(),
+            manifest_tx, manifest_rx, manifest_loading: false,
+            latest_versions: None, latest_release: None,
+            install_tx, install_rx, install_loading: false, install_result: None,
+            new_name: String::new(), edition: Edition::Java, show_create: false,
+            status: "Ready · local-first mode".into(),
+        }
+    }
+}
