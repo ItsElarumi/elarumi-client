@@ -161,7 +161,7 @@ impl eframe::App for LauncherApp {
                 match self.state.page {
                     Page::Home => views::home(ui, &mut self.state),
                     Page::Instances => views::instances(ui, &mut self.state),
-                    Page::Servers => views::servers(ui),
+                    Page::Servers => views::servers(ui, &mut self.state),
                     Page::Mods => views::mods(ui),
                     Page::Settings => views::settings(ui, &self.state),
                 }
