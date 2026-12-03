@@ -1,5 +1,11 @@
 //! Safe game-process lifecycle primitives. Never invokes a shell.
-use std::{ffi::OsString, path::PathBuf, process::{Child, Command, ExitStatus, Stdio}};
+use std::{
+    ffi::OsString,
+    io::Read,
+    path::PathBuf,
+    process::{Child, Command, ExitStatus, Stdio},
+    thread,
+};
 use thiserror::Error;
 
 #[derive(Debug, Clone)]
@@ -20,7 +26,10 @@ pub enum RuntimeError {
     Spawn(#[from] std::io::Error),
 }
 
-pub struct GameProcess { child: Child }
+/// Owns a child process. Dropping the owner terminates a still-running child.
+pub struct GameProcess {
+    child: Child,
+}
 
 impl GameProcess {
     pub fn start(spec: &ProcessSpec) -> Result<Self, RuntimeError> {
@@ -30,26 +39,71 @@ impl GameProcess {
         if !spec.working_directory.is_dir() {
             return Err(RuntimeError::MissingWorkingDirectory(spec.working_directory.clone()));
         }
+
         let mut command = Command::new(&spec.executable);
-        command.args(&spec.arguments)
+        command
+            .args(&spec.arguments)
             .current_dir(&spec.working_directory)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        for (key, value) in &spec.environment { command.env(key, value); }
-        let child = command.spawn()?;
-        tracing::info!(pid = child.id(), "Started game process");
+        for (key, value) in &spec.environment {
+            command.env(key, value);
+        }
+
+        let mut child = command.spawn()?;
+        let pid = child.id();
+        if let Some(stdout) = child.stdout.take() {
+            drain_output(stdout, pid, "stdout");
+        }
+        if let Some(stderr) = child.stderr.take() {
+            drain_output(stderr, pid, "stderr");
+        }
+        tracing::info!(pid, "Started game process");
         Ok(Self { child })
     }
 
-    pub fn id(&self) -> u32 { self.child.id() }
+    pub fn id(&self) -> u32 {
+        self.child.id()
+    }
+
     pub fn try_wait(&mut self) -> Result<Option<ExitStatus>, RuntimeError> {
         self.child.try_wait().map_err(RuntimeError::Spawn)
     }
+
     pub fn terminate(&mut self) -> Result<(), RuntimeError> {
-        if self.child.try_wait()?.is_none() { self.child.kill()?; }
+        if self.child.try_wait()?.is_none() {
+            self.child.kill()?;
+        }
         Ok(())
     }
+}
+
+fn drain_output<R>(mut stream: R, pid: u32, channel: &'static str)
+where
+    R: Read + Send + 'static,
+{
+    // Fixed-size reads prevent a malformed or enormous log line from growing memory.
+    thread::Builder::new()
+        .name(format!("elarumi-game-{channel}-{pid}"))
+        .spawn(move || {
+            let mut buffer = [0_u8; 8192];
+            loop {
+                match stream.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(length) => {
+                        let chunk = String::from_utf8_lossy(&buffer[..length]);
+                        tracing::trace!(pid, channel, output = %chunk, "Game output");
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(error) => {
+                        tracing::debug!(pid, channel, %error, "Could not read game output");
+                        break;
+                    }
+                }
+            }
+        })
+        .ok();
 }
 
 impl Drop for GameProcess {
