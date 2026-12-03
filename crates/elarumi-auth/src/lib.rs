@@ -207,10 +207,18 @@ pub fn remove_credentials(handle: &CredentialHandle) -> Result<(), AuthError> {
     let entry = keyring::Entry::new("dev.elarumi.client", handle.vault_id())
         .map_err(|e| AuthError::Vault(e.to_string()))?;
     match entry.delete_credential() {
-        Ok(()) => Ok(()),
-        Err(keyring::Error::NoEntry) => Ok(()),
-        Err(error) => Err(AuthError::Vault(error.to_string())),
+        Ok(()) | Err(keyring::Error::NoEntry) => {}
+        Err(error) => return Err(AuthError::Vault(error.to_string())),
     }
+    if let Some(uuid) = handle.vault_id().strip_prefix("minecraft-java:") {
+        let refresh = keyring::Entry::new("dev.elarumi.client", &format!("microsoft-refresh:{uuid}"))
+            .map_err(|e| AuthError::Vault(e.to_string()))?;
+        match refresh.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => {}
+            Err(error) => return Err(AuthError::Vault(error.to_string())),
+        }
+    }
+    Ok(())
 }
 
 fn string_at(value: &Value, path: &[&str]) -> Result<String, AuthError> {
