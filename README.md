@@ -19,13 +19,14 @@ The launcher UI and application logic are Rust. Java Edition mod loaders and Bed
 
 - Native Rust desktop UI with Overview, Instances, Servers, Mods and Settings.
 - Create and persist local launcher profiles.
+- Detect installed Java runtimes through `JAVA_HOME`, `PATH` and common OS install locations; show discovered versions and executable paths in Instances.
 - Local application data directory per operating system.
 - Dark Elarumi-purple visual identity.
 - Privacy-first defaults: no telemetry, no account connection, no background calls.
 - Rust modules and workspace boundaries for later features.
 - GitHub Actions formatting, lint and test workflow.
 
-This is a development foundation, not yet a playable Minecraft launcher. It does not download game binaries, authenticate Microsoft accounts, launch games, connect to servers, or install third-party mods yet.
+This is a development foundation, not yet a playable Minecraft launcher. Java discovery is read-only and does not install, download or modify runtimes. It does not download game binaries, authenticate Microsoft accounts, launch games, connect to servers, or install third-party mods yet.
 
 ## Requirements
 
