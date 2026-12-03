@@ -11,7 +11,7 @@ fn profiles_path() -> Result<PathBuf> { Ok(data_dir()?.join("instances.json")) }
 pub fn load_profiles() -> Result<Vec<InstanceProfile>> {
     let path=profiles_path()?; if !path.exists() { return Ok(Vec::new()); }
     let bytes=fs::read(&path).with_context(|| format!("Reading {}",path.display()))?;
-    Ok(serde_json::from_slice(&bytes).context("Parsing local instance profiles")?)
+    serde_json::from_slice(&bytes).context("Parsing local instance profiles")
 }
 pub fn save_profiles(profiles: &[InstanceProfile]) -> Result<()> {
     let path=profiles_path()?; let bytes=serde_json::to_vec_pretty(profiles)?;
