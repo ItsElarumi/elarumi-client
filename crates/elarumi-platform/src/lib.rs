@@ -540,7 +540,21 @@ fn argument_rule_matches(rule: &ArgumentRule, variables: &LaunchVariables) -> bo
         if os.name.as_deref().is_some_and(|name| name != current_os) {
             return false;
         }
-        if os.arch.is_some() || os.version.is_some() {
+        if let Some(arch) = os.arch.as_deref() {
+            let current_arch = match std::env::consts::ARCH {
+                "x86_64" => "x86_64",
+                "x86" => "x86",
+                "aarch64" => "arm64",
+                other => other,
+            };
+            if arch != current_arch {
+                return false;
+            }
+        }
+        // Mojang uses regex expressions for OS-version matching. Until that
+        // matcher is implemented, fail closed rather than applying the rule
+        // to an OS version it may not target.
+        if os.version.is_some() {
             return false;
         }
     }
