@@ -96,7 +96,7 @@ fn metric(ui: &mut egui::Ui, value: &str, label: &str) {
     });
 }
 
-pub(super) fn instances(ui: &mut egui::Ui, state: &mut LauncherState, _create: &mut dyn FnMut()) {
+pub(super) fn instances(ui: &mut egui::Ui, state: &mut LauncherState) {
     ui.heading("Your instances");
     ui.label("Separate installations and configurations without changing your system Minecraft folders.");
     ui.add_space(10.0);
