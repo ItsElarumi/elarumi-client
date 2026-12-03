@@ -210,6 +210,21 @@ pub(super) fn mods(ui: &mut egui::Ui, state: &mut LauncherState) {
     ui.heading("Mods, resource packs & add-ons");
     ui.label("Find Java mods on Modrinth, filter compatible releases and install verified JAR files into an Elarumi instance.");
     ui.add_space(10.0);
+    let selected_name = state.profiles.iter().find(|profile| profile.id.to_string() == state.selected_instance_id)
+        .map(|profile| profile.name.as_str()).unwrap_or("No Java instance selected");
+    ui.horizontal(|ui| {
+        ui.label("Target instance");
+        egui::ComboBox::from_id_salt("mods-target-instance")
+            .selected_text(selected_name)
+            .show_ui(ui, |ui| {
+                for profile in state.profiles.iter().filter(|profile| profile.edition == elarumi_core::Edition::Java) {
+                    ui.selectable_value(&mut state.selected_instance_id, profile.id.to_string(), &profile.name);
+                }
+            });
+    });
+    if state.selected_instance_id.is_empty() {
+        ui.label("Create a Java instance before installing mods.");
+    }
     ui.horizontal(|ui| {
         ui.label("Minecraft version");
         ui.text_edit_singleline(&mut state.mod_game_version);
@@ -263,7 +278,7 @@ pub(super) fn mods(ui: &mut egui::Ui, state: &mut LauncherState) {
                     ui.label(egui::RichText::new(&version.name).small().weak());
                 });
                 ui.label(format!("Game versions: {} · Loaders: {}", version.game_versions.join(", "), version.loaders.join(", ")));
-                if ui.add_enabled(!state.mod_install_loading, egui::Button::new("Install verified JAR")).clicked() {
+                if ui.add_enabled(!state.mod_install_loading && !state.selected_instance_id.is_empty(), egui::Button::new("Install verified JAR")).clicked() {
                     install_request = Some(version.clone());
                 }
             });
