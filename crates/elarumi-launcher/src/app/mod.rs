@@ -4,7 +4,6 @@ mod views;
 
 use eframe::egui;
 use state::{LauncherState, Page};
-use std::sync::mpsc;
 use std::time::Duration;
 
 pub fn run() -> eframe::Result<()> {
