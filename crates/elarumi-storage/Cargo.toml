@@ -1,0 +1,10 @@
+[package]
+name = "elarumi-storage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+[dependencies]
+anyhow.workspace = true
+directories.workspace = true
+elarumi-core = { path = "../elarumi-core" }
+serde_json.workspace = true
