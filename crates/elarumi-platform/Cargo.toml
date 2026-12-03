@@ -1,0 +1,8 @@
+[package]
+name = "elarumi-platform"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+[dependencies]
+elarumi-core = { path = "../elarumi-core" }
+thiserror.workspace = true
