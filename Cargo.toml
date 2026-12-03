@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/elarumi-core", "crates/elarumi-launcher", "crates/elarumi-security", "crates/elarumi-storage", "crates/elarumi-platform", "crates/elarumi-api"]
+members = ["crates/elarumi-core", "crates/elarumi-launcher", "crates/elarumi-security", "crates/elarumi-storage", "crates/elarumi-platform", "crates/elarumi-api", "crates/elarumi-runtime", "crates/elarumi-mods", "crates/elarumi-auth"]
 
 [workspace.package]
 version = "0.1.0"
@@ -24,3 +24,17 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v4", "serde"] }
+
+# Optimized native application builds. Thin LTO balances link time and runtime.
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
