@@ -348,6 +348,99 @@ pub fn download_official_client_version(
 }
 
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JavaLaunchPlan {
+    pub executable: PathBuf,
+    pub working_directory: PathBuf,
+    pub arguments: Vec<std::ffi::OsString>,
+    pub classpath: std::ffi::OsString,
+    pub required_java_major: Option<u32>,
+}
+
+/// Build the verified Java classpath and a safe process argument prefix.
+/// This does not spawn the game; Microsoft authentication and game argument
+/// substitution must be completed before process execution is enabled.
+pub fn prepare_java_launch_plan(
+    details: &VersionDetails,
+    java: &JavaInstallation,
+    client_jar: &Path,
+    libraries_root: &Path,
+    working_directory: &Path,
+) -> Result<JavaLaunchPlan, PlatformError> {
+    if details.main_class.trim().is_empty() || details.main_class.contains(char::from(0)) {
+        return Err(PlatformError::InvalidMetadata("Invalid Java main class".into()));
+    }
+    let required_major = details.java_version.as_ref().map(|requirement| requirement.major_version);
+    if let Some(required) = required_major {
+        let actual = java.version.as_deref().and_then(parse_java_major_version).ok_or_else(|| {
+            PlatformError::InvalidMetadata("Could not determine the installed Java major version".into())
+        })?;
+        if actual != required {
+            return Err(PlatformError::InvalidMetadata(format!(
+                "Minecraft {} requires Java {}, but {} was detected",
+                details.id, required, actual
+            )));
+        }
+    }
+    let classpath = build_java_classpath(details, client_jar, libraries_root)?;
+    let mut arguments = vec![
+        std::ffi::OsString::from("-cp"),
+        classpath.clone(),
+        std::ffi::OsString::from(&details.main_class),
+    ];
+    if !working_directory.is_dir() {
+        return Err(PlatformError::InvalidMetadata("Game working directory does not exist".into()));
+    }
+    Ok(JavaLaunchPlan {
+        executable: java.executable.clone(),
+        working_directory: working_directory.to_path_buf(),
+        arguments: std::mem::take(&mut arguments),
+        classpath,
+        required_java_major: required_major,
+    })
+}
+
+pub fn build_java_classpath(
+    details: &VersionDetails,
+    client_jar: &Path,
+    libraries_root: &Path,
+) -> Result<std::ffi::OsString, PlatformError> {
+    let client_artifact = &details.downloads.client;
+    if !file_matches(client_jar, client_artifact)? {
+        return Err(PlatformError::Integrity("Client JAR is missing or failed verification".into()));
+    }
+    let mut entries = vec![client_jar.to_path_buf()];
+    for library in &details.libraries {
+        if !library_applies_to_current_os(library) {
+            continue;
+        }
+        let Some(artifact) = library.downloads.as_ref().and_then(|downloads| downloads.artifact.as_ref()) else {
+            continue;
+        };
+        let relative = artifact.path.as_deref().ok_or_else(|| {
+            PlatformError::InvalidMetadata("Library artifact has no relative path".into())
+        })?;
+        let path = libraries_root.join(safe_relative_path(relative)?);
+        if !file_matches(&path, artifact)? {
+            return Err(PlatformError::Integrity(format!("Library is missing or failed verification: {relative}")));
+        }
+        entries.push(path);
+    }
+    std::env::join_paths(entries)
+        .map_err(|error| PlatformError::InvalidMetadata(format!("Could not construct Java classpath: {error}")))
+}
+
+pub fn parse_java_major_version(version: &str) -> Option<u32> {
+    let version = version.trim().trim_start_matches('"');
+    let first = version.split(['.', '-', '+', '_']).next()?;
+    let major = first.parse::<u32>().ok()?;
+    if major == 1 {
+        version.split('.').nth(1)?.parse().ok()
+    } else {
+        Some(major)
+    }
+}
+
 /// Install common libraries and asset objects listed in Mojang's version JSON.
 /// OS-filtered libraries are respected; native classifiers are intentionally
 /// deferred until native extraction and launch support are implemented.
@@ -707,6 +800,14 @@ mod tests {
         let details: VersionDetails = serde_json::from_str(json).unwrap();
         assert_eq!(details.java_version.unwrap().major_version, 21);
         assert_eq!(details.downloads.client.size, 123456);
+    }
+
+    #[test]
+    fn parses_java_major_versions() {
+        assert_eq!(parse_java_major_version("1.8.0_402"), Some(8));
+        assert_eq!(parse_java_major_version("17.0.12"), Some(17));
+        assert_eq!(parse_java_major_version("21.0.2"), Some(21));
+        assert_eq!(parse_java_major_version("unknown"), None);
     }
 
     #[test]
