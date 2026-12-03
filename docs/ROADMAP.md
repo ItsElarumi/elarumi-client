@@ -6,10 +6,11 @@
 - [x] Local instance profile creation and JSON persistence.
 - [x] Overview, instances, servers, mods and settings screens.
 - [x] Privacy-first defaults and CI workflow.
-- [ ] Compile and test on Windows, Linux and macOS runners.
+- [x] Configure Windows, Linux and macOS CI matrix (initial run in progress).
 
 ## 0.2 — Local launcher operations
-- [ ] Detect Java runtimes and existing game installations.
+- [x] Detect local Java runtimes from environment, PATH and common installation directories.
+- [ ] Discover existing Minecraft game installations.
 - [ ] Instance cloning, import/export and backups.
 - [ ] Validate versions and launch configuration.
 - [ ] Safe process supervision and log capture.
