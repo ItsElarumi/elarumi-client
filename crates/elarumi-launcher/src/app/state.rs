@@ -1,6 +1,6 @@
 use std::{collections::HashMap, sync::mpsc::{self, Receiver, Sender}};
 use elarumi_mods::ModrinthProject;
-use elarumi_auth::{AuthenticatedAccount, DeviceCode};
+use elarumi_auth::{AccountIdentity, AuthenticatedAccount, CredentialHandle, DeviceCode, IdentityProvider};
 
 use elarumi_core::{Edition, InstanceProfile, ServerProfile};
 use elarumi_platform::{BedrockDataLocation, GameVersion, JavaInstallation, JavaServerStatus, VersionInstallResult, VersionManifest};
@@ -77,6 +77,13 @@ impl LauncherState {
         let (server_ping_tx, server_ping_rx) = mpsc::channel();
         let (auth_start_tx, auth_start_rx) = mpsc::channel();
         let (auth_finish_tx, auth_finish_rx) = mpsc::channel();
+        let auth_account = elarumi_storage::load_account().ok().flatten().and_then(|saved| {
+            if saved.provider != "microsoft" { return None; }
+            Some(AuthenticatedAccount {
+                identity: AccountIdentity { provider: IdentityProvider::Microsoft, subject: saved.subject, display_name: saved.display_name, uuid: saved.uuid },
+                credential: CredentialHandle::from_vault_id(saved.credential_id).ok()?,
+            })
+        });
         Self {
             page: Page::Home,
             profiles: elarumi_storage::load_profiles().unwrap_or_default(),
@@ -95,7 +102,7 @@ impl LauncherState {
             mod_search_loading: false, mod_search_results: Vec::new(), request_mod_search: false,
             microsoft_client_id: std::env::var("ELARUMI_MICROSOFT_CLIENT_ID").unwrap_or_default(),
             auth_start_tx, auth_start_rx, auth_finish_tx, auth_finish_rx,
-            device_code: None, auth_account: None, auth_loading: false,
+            device_code: None, auth_account, auth_loading: false,
             request_auth_start: false, request_auth_finish: false, request_auth_logout: false,
             status: "Ready · local-first mode".into(),
         }
