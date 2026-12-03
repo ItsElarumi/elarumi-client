@@ -503,7 +503,7 @@ fn resolve_placeholders(
 ) -> Result<String, PlatformError> {
     let mut output = String::new();
     let mut remaining = input;
-    while let Some(start) = remaining.find("\${") {
+    while let Some(start) = remaining.find("${") {
         output.push_str(&remaining[..start]);
         let after = &remaining[start + 2..];
         let end = after.find('}').ok_or_else(|| {
@@ -958,7 +958,7 @@ mod tests {
 
     #[test]
     fn resolves_modern_argument_placeholders() {
-        let entries = vec![ArgumentEntry::Plain("--username=\${auth_player_name}".into())];
+        let entries = vec![ArgumentEntry::Plain("--username=${auth_player_name}".into())];
         let mut variables = LaunchVariables::default();
         variables.values.insert("auth_player_name".into(), "Elarumi".into());
         assert_eq!(
