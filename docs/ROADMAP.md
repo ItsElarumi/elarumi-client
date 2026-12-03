@@ -12,7 +12,8 @@
 - [x] Detect local Java runtimes from environment, PATH and common installation directories.
 - [ ] Discover existing Minecraft game installations.
 - [ ] Instance cloning, import/export and backups.
-- [ ] Validate versions and launch configuration.
+- [x] Parse official Mojang Java Edition version manifest metadata.
+- [ ] Validate version-specific runtime requirements and launch configuration.
 - [ ] Safe process supervision and log capture.
 - [ ] Bedrock Windows discovery through documented mechanisms.
 
