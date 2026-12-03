@@ -22,7 +22,7 @@ Elarumi Client is being rebuilt around a clean Rust application architecture. Th
 | Crate | Responsibility |
 |---|---|
 | `elarumi-core` | Shared domain types and validation |
-| `elarumi-launcher` | Native desktop shell (prototype being replaced by the modular v2 UI) |
+| `elarumi-launcher` | Native desktop shell, split into app state, theme and independent page views |
 | `elarumi-runtime` | Direct process supervision; never invokes a shell |
 | `elarumi-mods` | Edition-aware content manifests and safe destination paths |
 | `elarumi-auth` | Authentication boundary and opaque credential-vault handles |
@@ -39,7 +39,7 @@ We will measure cold startup, idle memory, instance switching, metadata refresh 
 
 ## Current status
 
-The v2 workspace foundation has been started: optimized release profile, direct process-supervision primitives, typed edition-aware content manifests, safe relative-path validation, and an authentication boundary that does not expose secrets. The existing launcher UI and Java metadata implementation are transitional pieces, not the finished from-scratch product. They will be replaced or integrated only behind the new modular interfaces after tests and CI validate the new architecture.
+The v2 rewrite now has a modular native UI shell (thin entry point, isolated application state, shared theme and separate Overview/Instances/Servers/Mods/Settings views), an optimized release profile, direct process-supervision primitives, typed edition-aware content manifests, safe relative-path validation, and an authentication boundary that does not expose secrets. The Java metadata/install adapter remains a transitional foundation while the new service boundaries are completed.
 
 This is not yet a playable or production-ready launcher. The game process supervisor is not yet wired to a complete authenticated Java launch flow. Microsoft OAuth, OS keychain integration, Bedrock integration, mod-provider clients, signed updates and full native UI rewrite remain in progress.
 
