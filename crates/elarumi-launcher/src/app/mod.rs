@@ -193,7 +193,7 @@ impl LauncherApp {
                             None => runtime.version.is_some(),
                         }
                     }).cloned();
-                    if let (Some((identity, credential)), Some(java)) = (account, java) {
+                    if let Some((identity, credential)) = account {
                         let already_running = self.game_process.as_mut()
                             .is_some_and(|process| process.try_wait().ok().flatten().is_none());
                         if already_running {
@@ -207,14 +207,25 @@ impl LauncherApp {
                             } else {
                                 self.state.selected_instance_id.clone()
                             };
-                            let _ = std::thread::Builder::new().name("elarumi-java-launch".into()).spawn(move || {
-                                let result = launch_java_process(installed, java, identity, credential, client_id, instance_id)
-                                    .map_err(|error| error.to_string());
-                                let _ = sender.send(result);
-                            });
+                            self.state.status = if java.is_some() {
+                                "Preparing Minecraft launch…".into()
+                            } else {
+                                "Downloading and verifying the required Java runtime…".into()
+                            };
+                            let spawn = std::thread::Builder::new()
+                                .name("elarumi-java-launch".into())
+                                .spawn(move || {
+                                    let result = launch_java_process(installed, java, identity, credential, client_id, instance_id)
+                                        .map_err(|error| error.to_string());
+                                    let _ = sender.send(result);
+                                });
+                            if let Err(error) = spawn {
+                                self.state.launch_loading = false;
+                                self.state.status = format!("Could not start launch worker: {error}");
+                            }
                         }
                     } else {
-                        self.state.status = "Sign in with Microsoft and install a compatible Java runtime before launching".into();
+                        self.state.status = "Sign in with Microsoft before launching".into();
                     }
                 } else {
                     self.state.status = "Install a verified Java version before launching".into();
@@ -383,7 +394,7 @@ impl LauncherApp {
 
 fn launch_java_process(
     installed: elarumi_platform::VersionInstallResult,
-    java: elarumi_platform::JavaInstallation,
+    java: Option<elarumi_platform::JavaInstallation>,
     identity: elarumi_auth::AccountIdentity,
     credential: elarumi_auth::CredentialHandle,
     client_id: String,
@@ -393,6 +404,29 @@ fn launch_java_process(
     let game_root = root.join("downloads").join("java");
     let working_directory = root.join("instances").join(instance_id);
     std::fs::create_dir_all(&working_directory)?;
+    let java = match java {
+        Some(java) => java,
+        None => {
+            let requirement = installed.details.java_version.as_ref()
+                .ok_or_else(|| anyhow::anyhow!("Minecraft metadata did not specify a Java runtime component"))?;
+            let runtime = elarumi_platform::install_java_runtime(
+                &requirement.component,
+                &root.join("runtimes"),
+            )?;
+            let java = elarumi_platform::inspect_java_executable(runtime.executable.clone())
+                .ok_or_else(|| anyhow::anyhow!("Downloaded Java runtime failed its version check"))?;
+            let actual_major = java.version.as_deref()
+                .and_then(elarumi_platform::parse_java_major_version);
+            if actual_major != Some(requirement.major_version) {
+                anyhow::bail!(
+                    "Downloaded Java runtime version mismatch: expected {}, got {:?}",
+                    requirement.major_version,
+                    actual_major
+                );
+            }
+            java
+        }
+    };
     let auth_config = elarumi_auth::AuthConfig {
         microsoft_client_id: client_id.clone(),
         poll_timeout: Duration::from_secs(30),
