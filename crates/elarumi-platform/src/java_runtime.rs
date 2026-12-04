@@ -57,6 +57,7 @@ struct RuntimeAvailability {
 #[derive(Debug, Deserialize)]
 struct RuntimeVersion {
     name: String,
+    released: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -92,7 +93,7 @@ struct RuntimeDownloads {
 
 impl RuntimeArtifact {
     fn validate(&self, label: &str, max_size: u64) -> Result<(), RuntimeInstallError> {
-        if self.size == 0 || self.size > max_size || self.sha1.len() != 40
+        if self.size > max_size || self.sha1.len() != 40
             || !self.sha1.bytes().all(|b| b.is_ascii_hexdigit())
             || !is_mojang_https_url(&self.url)
         {
@@ -164,7 +165,7 @@ pub fn install_java_runtime_for_platform(
     let target = targets
         .iter()
         .filter(|candidate| candidate.availability.progress == 100)
-        .max_by(|a, b| a.version.name.cmp(&b.version.name))
+        .max_by(|a, b| a.version.released.cmp(&b.version.released))
         .ok_or_else(|| RuntimeInstallError::InvalidMetadata(format!(
             "no complete runtime is available for {component} on {platform}"
         )))?;
@@ -312,6 +313,11 @@ fn install_manifest_files(
 }
 
 fn normalize_link_target(parent: &Path, target: &Path) -> Result<PathBuf, RuntimeInstallError> {
+    if target.as_os_str().is_empty() || target.to_string_lossy().contains('\\') {
+        return Err(RuntimeInstallError::InvalidMetadata(
+            "invalid runtime link target".into()
+        ));
+    }
     let mut normalized = PathBuf::new();
     for component in parent.join(target).components() {
         match component {
@@ -356,7 +362,7 @@ fn relative_path(from: &Path, to: &Path) -> Result<PathBuf, RuntimeInstallError>
 }
 
 fn safe_runtime_path(root: &Path, relative: &str) -> Result<PathBuf, RuntimeInstallError> {
-    if relative.is_empty() || relative.contains('\\') || relative.contains('\0') {
+    if relative.is_empty() || relative.contains('\\') || relative.contains('\0') || relative.contains(':') {
         return Err(RuntimeInstallError::InvalidMetadata("invalid runtime path".into()));
     }
     let path = Path::new(relative);
@@ -390,7 +396,7 @@ fn download_verified_bytes(
         return Err(RuntimeInstallError::Integrity("Content-Length did not match metadata".into()));
     }
     let mut bytes = Vec::with_capacity(artifact.size.min(8 * 1024 * 1024) as usize);
-    response.take(max_size + 1).read_to_end(&mut bytes)?;
+    response.take(artifact.size + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 != artifact.size {
         return Err(RuntimeInstallError::Integrity("downloaded size did not match metadata".into()));
     }
