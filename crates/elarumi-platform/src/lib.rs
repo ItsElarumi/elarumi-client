@@ -1,3 +1,6 @@
+mod java_runtime;
+pub use java_runtime::{host_runtime_platform, install_java_runtime, install_java_runtime_for_platform, JavaRuntimeInstallation, RuntimeInstallError, JAVA_RUNTIME_INDEX_URL};
+
 //! Edition-specific capabilities, local runtime discovery and official game metadata.
 use std::{
     collections::{HashMap, HashSet},
