@@ -164,7 +164,7 @@ pub fn complete_device_code(
     let mc_token = string_at(&mc_login, &["access_token"])?;
 
     let entitlements: Value = client.get(MC_ENTITLEMENTS)
-        .bearer_auth(mc_token).send()?.error_for_status()?.json()?;
+        .bearer_auth(&mc_token).send()?.error_for_status()?.json()?;
     let owns_game = entitlements.get("items").and_then(Value::as_array)
         .map(|items| items.iter().any(|item| {
             matches!(item.get("name").and_then(Value::as_str), Some("game_minecraft" | "product_minecraft"))
@@ -172,7 +172,7 @@ pub fn complete_device_code(
     if !owns_game { return Err(AuthError::MissingEntitlement); }
 
     let profile: Value = client.get(MC_PROFILE)
-        .bearer_auth(mc_token).send()?.error_for_status()?.json()?;
+        .bearer_auth(&mc_token).send()?.error_for_status()?.json()?;
     let identity = AccountIdentity {
         provider: IdentityProvider::Microsoft,
         subject: string_at(&profile, &["id"] )?,
