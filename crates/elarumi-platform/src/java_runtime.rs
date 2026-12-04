@@ -209,9 +209,15 @@ pub fn install_java_runtime_for_platform(
             return Err(error);
         }
     };
-    let executable = find_runtime_executable(&staging).ok_or_else(|| {
-        RuntimeInstallError::InvalidMetadata("runtime manifest did not produce a Java executable".into())
-    })?;
+    let executable = match find_runtime_executable(&staging) {
+        Some(executable) => executable,
+        None => {
+            let _ = fs::remove_dir_all(&staging);
+            return Err(RuntimeInstallError::InvalidMetadata(
+                "runtime manifest did not produce a Java executable".into()
+            ));
+        }
+    };
     if destination.exists() {
         fs::remove_dir_all(&destination)?;
     }
@@ -392,6 +398,11 @@ fn download_verified_bytes(
 ) -> Result<Vec<u8>, RuntimeInstallError> {
     artifact.validate("download", max_size)?;
     let mut response = client.get(&artifact.url).send()?.error_for_status()?;
+    if !is_mojang_https_url(response.url().as_str()) {
+        return Err(RuntimeInstallError::InvalidMetadata(
+            "runtime download redirected outside Mojang's HTTPS hosts".into()
+        ));
+    }
     if response.content_length().is_some_and(|length| length != artifact.size) {
         return Err(RuntimeInstallError::Integrity("Content-Length did not match metadata".into()));
     }
