@@ -457,4 +457,24 @@ mod tests {
         assert!(!is_mojang_https_url("http://piston-meta.mojang.com/file"));
         assert!(!is_mojang_https_url("https://example.com/file"));
     }
+
+    #[test]
+    fn runtime_manifest_entries_deserialize_by_type() {
+        let manifest: RuntimeManifest = serde_json::from_str(
+            r#"{"files":{"bin":{"type":"directory"},"bin/java":{"type":"file","executable":true,"downloads":{"raw":{"sha1":"0000000000000000000000000000000000000000","size":1,"url":"https://launcher.mojang.com/java"}}},"bin/javaw":{"type":"link","target":"java" }}}"#
+        ).unwrap();
+        assert!(matches!(manifest.files.get("bin"), Some(RuntimeManifestEntry::Directory)));
+        assert!(matches!(manifest.files.get("bin/java"), Some(RuntimeManifestEntry::File { executable: true, .. })));
+        assert!(matches!(manifest.files.get("bin/javaw"), Some(RuntimeManifestEntry::Link { target }) if target == "java"));
+    }
+
+    #[test]
+    fn runtime_link_targets_may_resolve_inside_but_not_outside_root() {
+        assert_eq!(
+            normalize_link_target(Path::new("bin"), Path::new("../lib/java")).unwrap(),
+            PathBuf::from("lib/java")
+        );
+        assert!(normalize_link_target(Path::new("bin"), Path::new("../../outside")).is_err());
+        assert!(normalize_link_target(Path::new("bin"), Path::new("/outside")).is_err());
+    }
 }
