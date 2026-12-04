@@ -1,4 +1,7 @@
 //! Edition-specific capabilities, local runtime discovery and official game metadata.
+mod java_runtime;
+pub use java_runtime::{host_runtime_platform, install_java_runtime, install_java_runtime_for_platform, JavaRuntimeInstallation, RuntimeInstallError, JAVA_RUNTIME_INDEX_URL};
+
 use std::{
     collections::{HashMap, HashSet},
     env,
@@ -521,17 +524,19 @@ pub fn tokenize_legacy_arguments(input: &str) -> Result<Vec<String>, PlatformErr
     let mut tokens = Vec::new();
     let mut token = String::new();
     let mut quote: Option<char> = None;
-    let mut escaped = false;
     let mut started = false;
-    for character in input.chars() {
-        if escaped {
-            token.push(character);
-            escaped = false;
-            started = true;
-            continue;
-        }
+    let mut characters = input.chars().peekable();
+    while let Some(character) = characters.next() {
         if character == '\\' && quote.is_some() {
-            escaped = true;
+            let next = characters.peek().copied();
+            if next == quote || next == Some('\\') {
+                token.push(characters.next().expect("peeked character exists"));
+            } else {
+                // A backslash before an ordinary character is a Windows path
+                // separator, not an escape sequence.
+                token.push('\\');
+            }
+            started = true;
             continue;
         }
         if character == '\'' || character == '"' {
@@ -553,7 +558,7 @@ pub fn tokenize_legacy_arguments(input: &str) -> Result<Vec<String>, PlatformErr
             started = true;
         }
     }
-    if escaped || quote.is_some() {
+    if quote.is_some() {
         return Err(PlatformError::InvalidMetadata("Malformed quoting in legacy minecraftArguments".into()));
     }
     if started { tokens.push(token); }
@@ -1079,6 +1084,11 @@ fn common_java_paths() -> Vec<PathBuf> {
         }
     }
     paths
+}
+
+/// Inspect a Java executable selected by the runtime manager.
+pub fn inspect_java_executable(executable: PathBuf) -> Option<JavaInstallation> {
+    inspect_java(executable)
 }
 
 fn inspect_java(executable: PathBuf) -> Option<JavaInstallation> {

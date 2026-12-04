@@ -18,7 +18,8 @@ Status reflects code present in the repository, not an assertion that all platfo
 - [x] Build Java classpath and enforce the required Java major version.
 - [x] Wire launch planning to a direct Rust process supervisor.
 - [x] Capture child stdout/stderr without blocking the process.
-- [ ] Automatically provision compatible Java runtimes from official Mojang runtime metadata.
+- [x] Select and provision compatible Java runtimes from official Mojang runtime metadata with SHA-1 verification, bounded downloads and safe staging.
+- [x] Automatically install the required runtime in the background when no compatible local Java is available.
 - [ ] Complete runtime validation and successful playable smoke tests on Windows/Linux/macOS.
 - [ ] Instance import, cloning and restore workflows in the UI.
 

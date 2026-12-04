@@ -8,7 +8,7 @@ Elarumi Client is being rebuilt around a clean Rust application architecture. El
 
 - Native desktop interface; no Electron, Chromium or embedded web runtime.
 - Rust workspace split into focused crates with explicit interfaces.
-- Java Edition: official metadata, verified dependencies, runtime selection, launch argument resolution and direct process supervision.
+- Java Edition: official metadata, verified dependencies, compatible Mojang Java runtime provisioning, launch argument resolution and direct process supervision.
 - Bedrock: separate data discovery and content/runtime integration; never pretend Java mod APIs work on Bedrock.
 - Content manager: Modrinth and CurseForge provider clients, compatibility metadata and checksum verification.
 - Microsoft identity: official device-code flow, Xbox Live/XSTS exchange, Minecraft entitlement/profile checks and rotating refresh tokens.
@@ -25,7 +25,7 @@ Elarumi Client is being rebuilt around a clean Rust application architecture. El
 | `elarumi-runtime` | Direct process supervision; never invokes a shell |
 | `elarumi-mods` | Modrinth/CurseForge clients, manifests, compatibility and verified downloads |
 | `elarumi-auth` | Microsoft device-code authentication, Xbox/Minecraft token exchange and OS vault |
-| `elarumi-platform` | Java/Bedrock platform adapters, official metadata and server status protocol |
+| `elarumi-platform` | Java/Bedrock platform adapters, verified Mojang runtime provisioning, official metadata and server status protocol |
 | `elarumi-storage` | OS application-data paths, profiles, servers, backups and account metadata |
 | `elarumi-security` | Integrity and trust primitives |
 | `elarumi-api` | Boundary to optional Elarumi-hosted services |
@@ -35,8 +35,9 @@ Elarumi Client is being rebuilt around a clean Rust application architecture. El
 - Native Overview, Instances, Servers, Mods and Settings screens.
 - Local instance and server profiles, metadata export/import helpers and local metadata backups.
 - Java runtime discovery and official Mojang version metadata, client, library, asset, native and logging downloads with integrity checks.
+- Automatic Java runtime provisioning from Mojang's runtime manifest when no compatible local runtime is available; downloads are bounded, SHA-1 verified, safely staged and cached for offline launches.
 - Microsoft device-code sign-in, Xbox Live/XSTS exchange, Minecraft ownership/profile checks, token refresh and OS credential storage. Requires an Elarumi-registered Microsoft Entra public-client application ID.
-- Java launch planning wired to the Rust process supervisor. Launch requires a compatible Java runtime, a signed-in Minecraft Java account and a completed official game download.
+- Java launch planning wired to the Rust process supervisor. Launch requires a signed-in Minecraft Java account and a completed official game download; a compatible Java runtime is selected locally or installed from Mojang metadata in the background.
 - Modrinth search, game-version/loader filtering and verified JAR installation into the selected instance's mods directory.
 - CurseForge API search/download client; users must supply their own API key.
 - Saved Java/Bedrock server entries and explicit Java server status pings.
@@ -69,7 +70,7 @@ cargo test --workspace
 cargo build --release -p elarumi-launcher
 ```
 
-Linux builds may require native X11/Wayland development packages; Windows requires the MSVC build tools; macOS requires Xcode Command Line Tools.
+Linux builds require pkg-config, libdbus-1 development headers for the Secret Service credential backend, and the native X11/Wayland development packages used by eframe. Windows requires the MSVC build tools; macOS requires Xcode Command Line Tools.
 
 ## Principles
 
