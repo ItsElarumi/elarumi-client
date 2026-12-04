@@ -524,11 +524,11 @@ pub fn tokenize_legacy_arguments(input: &str) -> Result<Vec<String>, PlatformErr
     let mut characters = input.chars().peekable();
     let mut started = false;
     while let Some(character) = characters.next() {
-        if character == '\\\\' && quote.is_some() {
+        if character == '\\' && quote.is_some() {
             // Preserve ordinary Windows path separators. A backslash only
             // escapes a quote or another backslash inside a quoted argument.
             match characters.peek().copied() {
-                Some(next) if Some(next) == quote || next == '\\\\' => {
+                Some(next) if Some(next) == quote || next == '\\' => {
                     token.push(characters.next().expect("peeked character exists"));
                 }
                 _ => token.push(character),
