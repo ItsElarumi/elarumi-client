@@ -524,17 +524,19 @@ pub fn tokenize_legacy_arguments(input: &str) -> Result<Vec<String>, PlatformErr
     let mut tokens = Vec::new();
     let mut token = String::new();
     let mut quote: Option<char> = None;
-    let mut escaped = false;
     let mut started = false;
-    for character in input.chars() {
-        if escaped {
-            token.push(character);
-            escaped = false;
-            started = true;
-            continue;
-        }
+    let mut characters = input.chars().peekable();
+    while let Some(character) = characters.next() {
         if character == '\\' && quote.is_some() {
-            escaped = true;
+            let next = characters.peek().copied();
+            if next == quote || next == Some('\\') {
+                token.push(characters.next().expect("peeked character exists"));
+            } else {
+                // A backslash before an ordinary character is a Windows path
+                // separator, not an escape sequence.
+                token.push('\\');
+            }
+            started = true;
             continue;
         }
         if character == '\'' || character == '"' {
@@ -556,7 +558,7 @@ pub fn tokenize_legacy_arguments(input: &str) -> Result<Vec<String>, PlatformErr
             started = true;
         }
     }
-    if escaped || quote.is_some() {
+    if quote.is_some() {
         return Err(PlatformError::InvalidMetadata("Malformed quoting in legacy minecraftArguments".into()));
     }
     if started { tokens.push(token); }
