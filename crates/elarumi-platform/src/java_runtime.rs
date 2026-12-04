@@ -146,6 +146,19 @@ pub fn install_java_runtime_for_platform(
 ) -> Result<JavaRuntimeInstallation, RuntimeInstallError> {
     validate_segment(component, "runtime component")?;
     validate_segment(platform, "runtime platform")?;
+    let component_root = install_root.join(platform).join(component);
+    if let Some((version, root, executable)) = find_cached_runtime(&component_root)? {
+        return Ok(JavaRuntimeInstallation {
+            component: component.to_owned(),
+            version,
+            platform: platform.to_owned(),
+            root,
+            executable,
+            downloaded_bytes: 0,
+            files_installed: 0,
+        });
+    }
+
     let client = Client::builder()
         .user_agent("ElarumiClient/0.1 (Java runtime installer)")
         .timeout(std::time::Duration::from_secs(60))
@@ -176,7 +189,7 @@ pub fn install_java_runtime_for_platform(
     let manifest: RuntimeManifest = serde_json::from_slice(&manifest_bytes)
         .map_err(|error| RuntimeInstallError::InvalidMetadata(error.to_string()))?;
 
-    let destination = install_root.join(component).join(&target.version.name);
+    let destination = component_root.join(&target.version.name);
     if let Some(executable) = find_runtime_executable(&destination) {
         return Ok(JavaRuntimeInstallation {
             component: component.to_owned(),
@@ -416,6 +429,35 @@ fn download_verified_bytes(
         return Err(RuntimeInstallError::Integrity("SHA-1 mismatch".into()));
     }
     Ok(bytes)
+}
+
+fn find_cached_runtime(
+    component_root: &Path,
+) -> Result<Option<(String, PathBuf, PathBuf)>, RuntimeInstallError> {
+    if !component_root.is_dir() {
+        return Ok(None);
+    }
+    let mut candidates = Vec::new();
+    for entry in fs::read_dir(component_root)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let root = entry.path();
+        let Some(executable) = find_runtime_executable(&root) else {
+            continue;
+        };
+        if super::inspect_java(executable.clone()).is_none() {
+            continue;
+        }
+        let version = entry.file_name().to_string_lossy().into_owned();
+        let modified = entry.metadata()?.modified().unwrap_or(UNIX_EPOCH);
+        candidates.push((modified, version, root, executable));
+    }
+    candidates.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(candidates.pop().map(|(_, version, root, executable)| {
+        (version, root, executable)
+    }))
 }
 
 fn find_runtime_executable(root: &Path) -> Option<PathBuf> {
