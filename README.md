@@ -8,7 +8,7 @@ Elarumi Client is being rebuilt around a clean Rust application architecture. El
 
 - Native desktop interface; no Electron, Chromium or embedded web runtime.
 - Rust workspace split into focused crates with explicit interfaces.
-- Java Edition: official metadata, verified dependencies, runtime selection, launch argument resolution and direct process supervision.
+- Java Edition: official metadata, verified dependencies, compatible Mojang Java runtime provisioning, launch argument resolution and direct process supervision.
 - Bedrock: separate data discovery and content/runtime integration; never pretend Java mod APIs work on Bedrock.
 - Content manager: Modrinth and CurseForge provider clients, compatibility metadata and checksum verification.
 - Microsoft identity: official device-code flow, Xbox Live/XSTS exchange, Minecraft entitlement/profile checks and rotating refresh tokens.
