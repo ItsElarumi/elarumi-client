@@ -1084,6 +1084,11 @@ fn common_java_paths() -> Vec<PathBuf> {
     paths
 }
 
+/// Inspect a Java executable selected by the runtime manager.
+pub fn inspect_java_executable(executable: PathBuf) -> Option<JavaInstallation> {
+    inspect_java(executable)
+}
+
 fn inspect_java(executable: PathBuf) -> Option<JavaInstallation> {
     let output = Command::new(&executable).arg("-version").output().ok()?;
     if !output.status.success() {
