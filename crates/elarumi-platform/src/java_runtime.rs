@@ -278,7 +278,7 @@ fn install_manifest_files(
     for (relative, target) in links {
         let link_path = safe_runtime_path(root, &relative)?;
         let parent = Path::new(&relative).parent().unwrap_or_else(|| Path::new(""));
-        let resolved = parent.join(&target);
+        let resolved = normalize_link_target(parent, Path::new(&target))?;
         let resolved_text = resolved.to_string_lossy().replace('\\', "/");
         let target_path = safe_runtime_path(root, &resolved_text)?;
         if !target_path.is_file() {
@@ -292,7 +292,10 @@ fn install_manifest_files(
         fs::create_dir_all(link_parent)?;
         #[cfg(unix)]
         {
-            let relative_target = pathdiff_for_runtime(Path::new(&relative), Path::new(&target));
+            let relative_target = relative_path(
+                Path::new(&relative).parent().unwrap_or_else(|| Path::new("")),
+                &resolved,
+            )?;
             std::os::unix::fs::symlink(relative_target, &link_path)?;
         }
         #[cfg(windows)]
@@ -308,14 +311,48 @@ fn install_manifest_files(
     Ok((total_bytes, file_count))
 }
 
-fn pathdiff_for_runtime(link: &Path, target: &Path) -> PathBuf {
-    let depth = link.parent().map_or(0, |parent| parent.components().count());
+fn normalize_link_target(parent: &Path, target: &Path) -> Result<PathBuf, RuntimeInstallError> {
+    let mut normalized = PathBuf::new();
+    for component in parent.join(target).components() {
+        match component {
+            Component::Normal(part) => normalized.push(part),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !normalized.pop() {
+                    return Err(RuntimeInstallError::InvalidMetadata(
+                        "runtime link target escapes installation directory".into()
+                    ));
+                }
+            }
+            Component::RootDir | Component::Prefix(_) => {
+                return Err(RuntimeInstallError::InvalidMetadata(
+                    "runtime link target must be relative".into()
+                ));
+            }
+        }
+    }
+    if normalized.as_os_str().is_empty() {
+        return Err(RuntimeInstallError::InvalidMetadata("empty runtime link target".into()));
+    }
+    Ok(normalized)
+}
+
+#[cfg(unix)]
+fn relative_path(from: &Path, to: &Path) -> Result<PathBuf, RuntimeInstallError> {
+    let from_parts: Vec<_> = from.components().collect();
+    let to_parts: Vec<_> = to.components().collect();
+    let common = from_parts.iter().zip(&to_parts).take_while(|(a, b)| a == b).count();
     let mut relative = PathBuf::new();
-    for _ in 0..depth {
+    for _ in common..from_parts.len() {
         relative.push("..");
     }
-    relative.push(target);
-    relative
+    for part in &to_parts[common..] {
+        relative.push(part.as_os_str());
+    }
+    if relative.as_os_str().is_empty() {
+        return Err(RuntimeInstallError::InvalidMetadata("runtime link points to itself".into()));
+    }
+    Ok(relative)
 }
 
 fn safe_runtime_path(root: &Path, relative: &str) -> Result<PathBuf, RuntimeInstallError> {
